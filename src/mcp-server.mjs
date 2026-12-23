@@ -21,7 +21,17 @@ const ALLOWED_PRAGMAS = new Set([
   'table_info', 'index_list', 'index_info', 'foreign_key_list', 'database_list', 'user_version', 'query_only',
 ]);
 const MAX_SHORT_SCAN_EVENTS = 30000;
-const ASCII_ONLY_RE = /^[\x00-\x7f]+$/;
+
+function hasCaseDistinction(str) {
+  return str.toLowerCase() !== str.toUpperCase();
+}
+
+// SQLite's built-in lower() only folds ASCII A-Z; non-ASCII cased scripts (e.g. Cyrillic, Greek, Latin accents)
+// must be case-folded in JavaScript so queries like "Ж" match "ж" consistently across all search modes.
+function hasNonAsciiCase(str) {
+  const nonAscii = str.replace(/[\x00-\x7f]+/g, '');
+  return nonAscii.toLowerCase() !== nonAscii.toUpperCase();
+}
 
 function toInt(val, def, min, max) {
   if (val === undefined || val === null || val === '') return def;
@@ -106,11 +116,13 @@ function getFileSize(p) {
 
 function normalizeForRootCheck(p) {
   const resolved = path.resolve(p);
-  return (process.platform === 'win32' || process.platform === 'darwin') ? resolved.toLowerCase() : resolved;
+  // Only fold case on Windows; on macOS, realpathSync.native canonicalizes case-insensitive APFS
+  // while preserving distinct casing on case-sensitive APFS volumes.
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
 function resolveRealSafe(p) {
-  try { return normalizeForRootCheck(fs.realpathSync(p)); } catch { return normalizeForRootCheck(p); }
+  try { return normalizeForRootCheck(fs.realpathSync.native(p)); } catch { return normalizeForRootCheck(p); }
 }
 
 function isFilesystemRoot(p) {
@@ -255,16 +267,20 @@ function toolSessionsSearch(args = {}, cfg) {
     if (longTerms.length > 0) {
       const where = [...baseWhere];
       const params = [...baseParams];
+      const jsShortTerms = [];
       for (const st of shortTerms) {
-        if (ASCII_ONLY_RE.test(st)) {
+        if (hasNonAsciiCase(st)) {
+          jsShortTerms.push(st.toLowerCase());
+        } else if (hasCaseDistinction(st)) {
           where.push('(instr(lower(e.content), lower(?)) > 0 OR instr(lower(e.files_touched), lower(?)) > 0)');
+          params.push(st, st);
         } else {
           where.push('(instr(e.content, ?) > 0 OR instr(e.files_touched, ?) > 0)');
+          params.push(st, st);
         }
-        params.push(st, st);
       }
       const matchExpr = longTerms.map(escapeFtsPhrase).join(' AND ');
-      rows = db.prepare(`
+      const stmt = db.prepare(`
         SELECT e.session_uid, s.tool, s.repo, s.title, e.seq, e.role, e.created_at,
                e.content, e.files_touched, bm25(events_fts) AS rank
         FROM events_fts
@@ -274,13 +290,27 @@ function toolSessionsSearch(args = {}, cfg) {
         ${where.length ? 'AND ' + where.join(' AND ') : ''}
         ORDER BY rank ASC, e.created_at DESC
         LIMIT ?
-      `).all(matchExpr, ...params, limit);
+      `);
+      if (jsShortTerms.length === 0) {
+        rows = stmt.all(matchExpr, ...params, limit);
+      } else {
+        for (const r of stmt.iterate(matchExpr, ...params, MAX_SHORT_SCAN_EVENTS)) {
+          const contentLow = r.content.toLowerCase();
+          const filesLow = r.files_touched ? r.files_touched.toLowerCase() : '';
+          if (jsShortTerms.every((st) => contentLow.includes(st) || (filesLow && filesLow.includes(st)))) {
+            rows.push(r);
+            if (rows.length >= limit) break;
+          }
+        }
+      }
     } else {
-      // Bounded streaming scan with SQL-level LIMIT (MAX_SHORT_SCAN_EVENTS + 1) to avoid false scan_capped and cap SQLite work
+      // Bounded streaming scan with SQL-level LIMIT (MAX_SHORT_SCAN_EVENTS + 1).
+      // Ordering directly by e.created_at DESC lets SQLite walk idx_events_created without a temp B-tree
+      // (empty timestamps '' naturally sort after ISO-8601 strings in DESC order).
       const matchers = shortTerms.map((st) => ({
         raw: st,
         lower: st.toLowerCase(),
-        ascii: ASCII_ONLY_RE.test(st),
+        foldCase: hasCaseDistinction(st),
       }));
       const stmt = db.prepare(`
         SELECT e.session_uid, s.tool, s.repo, s.title, e.seq, e.role, e.created_at,
@@ -288,7 +318,7 @@ function toolSessionsSearch(args = {}, cfg) {
         FROM events e
         JOIN sessions s ON s.session_uid = e.session_uid
         ${baseWhere.length ? 'WHERE ' + baseWhere.join(' AND ') : ''}
-        ORDER BY (e.created_at = '') ASC, e.created_at DESC
+        ORDER BY e.created_at DESC
         LIMIT ?
       `);
       for (const r of stmt.iterate(...baseParams, MAX_SHORT_SCAN_EVENTS + 1)) {
@@ -299,7 +329,7 @@ function toolSessionsSearch(args = {}, cfg) {
         scannedEvents += 1;
         let ok = true;
         for (const m of matchers) {
-          if (m.ascii) {
+          if (m.foldCase) {
             if (!(r.content.toLowerCase().includes(m.lower) || (r.files_touched && r.files_touched.toLowerCase().includes(m.lower)))) {
               ok = false;
               break;
@@ -411,23 +441,27 @@ function toolNotesSearch(args = {}, cfg) {
 
   const where = [];
   const params = [];
+  const jsShortTerms = [];
   if (source) { where.push('n.source = ?'); params.push(source); }
   if (args.repo) { where.push('n.repo LIKE ?'); params.push(`%${String(args.repo)}%`); }
   for (const st of shortTerms) {
-    if (ASCII_ONLY_RE.test(st)) {
+    if (hasNonAsciiCase(st)) {
+      jsShortTerms.push(st.toLowerCase());
+    } else if (hasCaseDistinction(st)) {
       where.push('(instr(lower(n.title), lower(?)) > 0 OR instr(lower(n.content), lower(?)) > 0)');
+      params.push(st, st);
     } else {
       where.push('(instr(n.title, ?) > 0 OR instr(n.content, ?) > 0)');
+      params.push(st, st);
     }
-    params.push(st, st);
   }
 
   const db = openReadDb(cfg.dbPath);
   try {
-    let rows;
-    if (longTerms.length > 0) {
-      const matchExpr = longTerms.map(escapeFtsPhrase).join(' AND ');
-      rows = db.prepare(`
+    let rows = [];
+    const sqlLimit = jsShortTerms.length === 0 ? limit : MAX_SHORT_SCAN_EVENTS;
+    const stmt = longTerms.length > 0
+      ? db.prepare(`
         SELECT n.note_uid, n.source, n.title, n.repo, n.file_path, n.updated_at, n.truncated, n.content
         FROM notes_fts
         JOIN notes n ON n.id = notes_fts.rowid
@@ -435,15 +469,29 @@ function toolNotesSearch(args = {}, cfg) {
         ${where.length ? 'AND ' + where.join(' AND ') : ''}
         ORDER BY bm25(notes_fts) ASC, n.updated_at DESC
         LIMIT ?
-      `).all(matchExpr, ...params, limit);
-    } else {
-      rows = db.prepare(`
+      `)
+      : db.prepare(`
         SELECT n.note_uid, n.source, n.title, n.repo, n.file_path, n.updated_at, n.truncated, n.content
         FROM notes n
         ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
         ORDER BY n.updated_at DESC
         LIMIT ?
-      `).all(...params, limit);
+      `);
+    const bindArgs = longTerms.length > 0
+      ? [longTerms.map(escapeFtsPhrase).join(' AND '), ...params, sqlLimit]
+      : [...params, sqlLimit];
+
+    if (jsShortTerms.length === 0) {
+      rows = stmt.all(...bindArgs);
+    } else {
+      for (const r of stmt.iterate(...bindArgs)) {
+        const titleLow = (r.title || '').toLowerCase();
+        const contentLow = (r.content || '').toLowerCase();
+        if (jsShortTerms.every((st) => titleLow.includes(st) || contentLow.includes(st))) {
+          rows.push(r);
+          if (rows.length >= limit) break;
+        }
+      }
     }
 
     const out = {
@@ -473,10 +521,11 @@ function toolNoteRead(args = {}, cfg) {
   const db = openReadDb(cfg.dbPath);
   let meta;
   try {
+    const pathPredicate = process.platform === 'win32' ? 'lower(file_path) = lower(?)' : 'file_path = ?';
     meta = db.prepare(`
       SELECT note_uid, source, title, repo, file_path, updated_at
       FROM notes
-      WHERE lower(file_path) = lower(?)
+      WHERE ${pathPredicate}
       LIMIT 1
     `).get(filePath);
   } finally {
@@ -496,7 +545,7 @@ function toolNoteRead(args = {}, cfg) {
   if (lst.size > MAX_NOTE_FILE_BYTES) {
     throw new Error(`Note file exceeds ${MAX_NOTE_FILE_BYTES} bytes safety limit: ${meta.file_path}`);
   }
-  const realPath = normalizePathKey(fs.realpathSync(meta.file_path));
+  const realPath = normalizePathKey(fs.realpathSync.native(meta.file_path));
   if (!isUnderAllowedNoteRoots(realPath, cfg)) {
     throw new Error('Access denied: file resolves outside allowed knowledge base roots');
   }

@@ -97,7 +97,7 @@ try {
 
   // 4) Qoder (plus removable session to test deletion reclamation)
   writeFile('qoder/proj-b/q-sess-1.jsonl', [
-    JSON.stringify({ type: 'user', timestamp: '2026-12-21T02:00:00Z', cwd: '/work/payments-api', message: { role: 'user', content: '检查风控规则的灰度发布策略' } }),
+    JSON.stringify({ type: 'user', timestamp: '2026-12-21T02:00:00Z', cwd: '/work/payments-api', message: { role: 'user', content: '检查风控规则的灰度发布策略（中a混排用例 ж）' } }),
     JSON.stringify({ type: 'assistant', timestamp: '2026-12-21T02:02:00Z', cwd: '/work/payments-api', message: { role: 'assistant', content: [{ type: 'text', text: '已确认风控灰度配置正常。' }] } }),
   ].join('\n'));
   const removableSession = writeFile('qoder/proj-b/q-temp-del.jsonl', [
@@ -115,7 +115,7 @@ try {
   ].join('\n'));
 
   // 7) Synthetic Obsidian Knowledge Base (including 120 KB note, ..hidden.md edge case, and sibling vault-evil outside root)
-  const kbDistilled = writeFile('vault/02_Distilled/idempotency.md', '# 幂等性设计规范\n\n所有写接口必须携带幂等键并落地唯一索引。\n密码：NeverLeakMe123\n');
+  const kbDistilled = writeFile('vault/02_Distilled/idempotency.md', '# 幂等性设计规范\n\n所有写接口必须携带幂等键并落地唯一索引（中a混排标记 ж）。\n密码：NeverLeakMe123\n');
   const kbDotHidden = writeFile('vault/02_Distilled/..hidden.md', '# 点开头合法笔记\n验证 rel !== ".." 不会误拦。\n');
   const siblingEvil = writeFile('vault-evil/secret.md', '# 兄弟目录越界文件\n不应被 note_read 放行。\n');
   const midPadding = 'padding line for large markdown document testing\n'.repeat(1200);
@@ -308,6 +308,39 @@ try {
     assert.equal(shortHit.data.mode, 'short-term-scan');
     assert.equal(shortHit.data.count, 2);
     assert.ok(shortHit.data.hits.every((h) => h.tool === 'qoder'));
+
+    // Mixed-script <3 char case-insensitive matching (中A -> 中a) AND non-ASCII Unicode folding (Ж -> ж)
+    const mixedShort = parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: '中A' } }));
+    assert.equal(mixedShort.data.mode, 'short-term-scan');
+    assert.equal(mixedShort.data.count, 1);
+    const mixedFts = parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: '灰度发布 中A' } }));
+    assert.equal(mixedFts.data.mode, 'fts5-trigram');
+    assert.equal(mixedFts.data.count, 1);
+    const mixedNote = parseTool(await rpc('tools/call', { name: 'notes_search', arguments: { query: '中A', source: 'kb-distilled' } }));
+    assert.equal(mixedNote.data.count, 1);
+
+    const unicodeShort = parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: 'Ж' } }));
+    assert.equal(unicodeShort.data.mode, 'short-term-scan');
+    assert.equal(unicodeShort.data.count, 1);
+    const unicodeFts = parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: '灰度发布 Ж' } }));
+    assert.equal(unicodeFts.data.mode, 'fts5-trigram');
+    assert.equal(unicodeFts.data.count, 1);
+    const unicodeNote = parseTool(await rpc('tools/call', { name: 'notes_search', arguments: { query: 'Ж', source: 'kb-distilled' } }));
+    assert.equal(unicodeNote.data.count, 1);
+    const unicodeNoteFts = parseTool(await rpc('tools/call', { name: 'notes_search', arguments: { query: '唯一索引 Ж', source: 'kb-distilled' } }));
+    assert.equal(unicodeNoteFts.data.count, 1);
+
+    // Verify short-term ordering uses idx_events_created without temp B-tree sort
+    const eqp = parseTool(await rpc('tools/call', {
+      name: 'sessions_query',
+      arguments: {
+        sql: 'EXPLAIN QUERY PLAN SELECT e.session_uid, s.tool FROM events e JOIN sessions s ON s.session_uid = e.session_uid ORDER BY e.created_at DESC LIMIT 30001',
+      },
+    }));
+    assert.equal(eqp.isError, false);
+    const planDetails = eqp.data.rows.map((r) => String(r.detail || '')).join(' | ');
+    assert.match(planDetails, /idx_events_created/i, `Expected idx_events_created in query plan, got: ${planDetails}`);
+    assert.ok(!/TEMP B-TREE/i.test(planDetails), `Must not use temp B-tree for short-term ORDER BY, got: ${planDetails}`);
 
     // Hyphenated repo search across Claude Code & Antigravity
     const repoHit = parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: 'payments-api' } }));

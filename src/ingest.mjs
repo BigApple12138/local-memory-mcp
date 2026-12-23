@@ -80,7 +80,9 @@ function matchesHeadHash(filePath, storedHeadHash) {
   return computeHeadHash(filePath, len) === storedHeadHash;
 }
 
-// Hash up to 4 KB ending at byteOffset to detect mid-file rewrites beyond the first 4 KB.
+// Hash up to 4 KB ending at byteOffset as a pre-cursor boundary anchor for append-only JSONL logs.
+// Combined with computeHeadHash, this detects truncation, rotation, and rewrites within either 4 KB boundary in O(1);
+// arbitrary equal-length interior edits between anchors are intentionally not hashed to keep appends O(delta) (use sync --full to rebuild).
 function computeTailHash(filePath, byteOffset) {
   const len = Math.min(HEAD_HASH_BYTES, byteOffset);
   if (len <= 0) return '';
@@ -977,7 +979,8 @@ export function syncAll({ config = null, dbPath = null, full = false, maxAgeMs =
         continue;
       }
 
-      // Fast path: O(delta) byte-offset tail append for growing JSONL logs whose head AND tail-anchor haven't been rewritten
+      // Fast path: O(delta) byte-offset tail append for append-only JSONL logs.
+      // Head + pre-cursor 4 KB anchors catch truncation, rotation, and boundary rewrites in O(1); run sync --full for arbitrary interior edits.
       if (
         !full &&
         prev &&
