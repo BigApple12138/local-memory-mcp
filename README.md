@@ -5,7 +5,7 @@
 <h3>Never lose context when switching between AI coding agents.</h3>
 
 <p>
-  <strong>Zero-dependency, local-first SQLite + FTS5 (trigram) unified memory &amp; Obsidian/Markdown knowledge-base MCP server.</strong><br/>
+  <strong>Zero-dependency, local-first SQLite + FTS5 (trigram) unified memory &amp; optional Markdown/Obsidian knowledge-base MCP server.</strong><br/>
   Unifies <strong>Claude Code</strong>, <strong>Codex (CLI &amp; Desktop App)</strong>, <strong>Antigravity</strong>, <strong>Qoder</strong>, <strong>DSH</strong>, and <strong>WorkBuddy</strong> — with <code>$0</code> ingest cost and <code>0</code> idle context bloat.
 </p>
 
@@ -13,7 +13,7 @@
   <a href="https://github.com/BigApple12138/local-memory-mcp/actions/workflows/ci.yml"><img src="https://github.com/BigApple12138/local-memory-mcp/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%3E%3D22.15-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js >= 22.15" /></a>
   <img src="https://img.shields.io/badge/Dependencies-0-10b981?style=flat-square" alt="Zero Dependencies" />
-  <img src="https://img.shields.io/badge/Agents-6%20Built--in%20%2B%20Obsidian-6366f1?style=flat-square" alt="6 Agents + Obsidian" />
+  <img src="https://img.shields.io/badge/Agents-6%20Built--in%20%2B%20Markdown%20KB-6366f1?style=flat-square" alt="6 Agents + Markdown KB" />
   <img src="https://img.shields.io/badge/Search-CJK%20%2B%20Latin%20FTS5-0ea5e9?style=flat-square" alt="CJK + Latin FTS5" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square" alt="MIT License" /></a>
 </p>
@@ -57,7 +57,7 @@ Inspired by [*The Bitter Lesson for Agent Memory*](https://hatchery.build/blog/t
 
 ## See It in Action
 
-Suppose yesterday you debugged a subtle token-bucket edge case in **Claude Code** and documented the rate-limit policy in your **Obsidian vault**. Today you open **Antigravity** (or **Codex** / **Qoder**) and ask:
+Suppose yesterday you debugged a subtle token-bucket edge case in **Claude Code** and documented the rate-limit policy in your local **Markdown notes** (or Obsidian vault). Today you open **Antigravity** (or **Codex** / **Qoder**) and ask:
 
 ```text
 You: "Before I touch the gateway middleware, why did we cap burst size yesterday,
@@ -72,7 +72,7 @@ Behind the scenes, the agent pulls **only what it needs** in 2 millisecond-fast 
 2. sessions_read({ session_uid: "claude-code:sess-9f2a", from_seq: 40, to_seq: 45 })
    -> Reads the exact verbatim decision & error trace from yesterday
 3. notes_search({ query: "idempotency", source: "kb-distilled" }) -> note_read(...)
-   -> Pulls lines 1..45 verbatim from your Obsidian vault
+   -> Pulls lines 1..45 verbatim from your local Markdown notes
 ```
 
 No copy-pasting transcripts. No cloud API bill. No noisy startup prompt injection.
@@ -92,7 +92,7 @@ flowchart LR
     A4["Qoder<br/>~/.qoder-cn/projects/*.jsonl"]
     A5["DSH<br/>~/.dsh/sessions/**/*.jsonl.zstd"]
     A6["WorkBuddy<br/>~/.workbuddy/projects/*.jsonl"]
-    KB["Obsidian / Markdown Vaults<br/>+ Tool memory/*.md"]
+    KB["Optional Markdown Folders<br/>(docs/, Obsidian, Logseq...) + Tool memory/*.md"]
   end
 
   subgraph Core["local-memory-mcp (Pure Node 22+, 0 npm deps)"]
@@ -112,7 +112,7 @@ flowchart LR
 ```
 
 - **L0 · Hot Cache (0-hop)** — Your existing `CLAUDE.md`, `AGENTS.md`, or `GEMINI.md` global rules.
-- **L1 · High-Scent Index (1-hop)** — Obsidian / Markdown vaults (with custom folder-to-tag partitions), tool `memory/*.md`, and session metadata/previews.
+- **L1 · High-Scent Index (1-hop)** — Optional local Markdown folders / Obsidian vaults (with custom folder-to-tag partitions), tool `memory/*.md`, and session metadata/previews.
 - **L2 · Immutable Event Log (verbatim source of truth)** — Full-fidelity SQLite WAL + `FTS5 trigram` index across all 6 coding agents.
 
 ---
@@ -130,7 +130,7 @@ flowchart LR
   | **DSH** | `~/.dsh/sessions/*/*/session.v4.jsonl.zstd` | Concatenated multi-frame zstd frame-by-frame decoder |
   | **WorkBuddy** | `~/.workbuddy/projects/*/*.jsonl` | JSONL + `~/.workbuddy/memory/*.md` & `MEMORY.md` |
 - **First-Class CJK + Latin Search**: `>= 3` Unicode code-point terms use `FTS5 trigram` (native Chinese/Japanese/Korean substring matching with zero tokenizer plugins); `1–2` char terms (like `AI`, `DB`, `风控`) automatically fall back to case-insensitive scans; special characters (`foo-bar`, `/api/v1`) are safely quoted.
-- **Obsidian / Markdown Vault Fusion**: Attach multiple vaults with custom folder-prefix rules (`kb-distilled`, `kb-repo-wiki`, etc.), repo alias mapping, automatic stale-file reclamation, and line-range reading via `note_read`.
+- **Optional Local Markdown / Obsidian KB Fusion**: Works with zero external knowledge base out of the box (pure cross-agent session memory + each agent's built-in memory files — **no Obsidian required**). Optionally attach **any** local Markdown folder (project `docs/`, plain notes, Typora, Logseq, Notion exports, or Obsidian vaults) with optional folder-prefix rules, repo alias mapping, automatic stale-file reclamation, and line-range reading via `note_read`.
 - **Near-Real-Time Cross-Tool Sync**: Read queries perform a lock-free freshness check first (`0` write locks on cache hit); when stale (`> 20s`), an atomic cross-process lockfile coordinates a millisecond incremental sync. Growing append-only JSONL transcripts use O(delta) byte-offset tail-append guarded by dual 4 KB head/pre-cursor anchors (automatically falling back on truncation, rotation, or boundary rewrites; run `sync --full` to force a full rebuild).
 
 ---
@@ -147,12 +147,12 @@ cd local-memory-mcp
 npm test
 ```
 > [!NOTE]
-> `npm test` runs in a temporary directory with synthetic fixtures for all 6 agents + a mock Obsidian vault + security tests. It never touches your real data and cleans up automatically.
+> `npm test` runs in a temporary directory with synthetic fixtures for all 6 agents + a mock Markdown/Obsidian KB + security tests. It never touches your real data and cleans up automatically.
 
-### 2. Optional: Configure Custom DB Path or Obsidian Vaults
-Works out of the box with **zero configuration** (auto-discovers installed agents, stores DB at `~/.local-memory/memory.db`).
+### 2. Optional: Configure Custom DB Path or Markdown Folders
+Works out of the box with **zero configuration** and **no Obsidian required** (auto-discovers installed coding agents and their built-in memory files; stores DB at `~/.local-memory/memory.db`).
 
-To place `memory.db` on another drive or index your Obsidian vaults:
+To place `memory.db` on another drive or attach local Markdown folders (project `docs/`, plain notes, Logseq, Obsidian vaults, etc.):
 ```bash
 npm run init-config -- ./config.json
 # Edit ./config.json (already gitignored — never committed)
@@ -260,7 +260,7 @@ All **7 tools are strictly read-only**:
 | `sessions_list` | Browse recent sessions across all 6 agents (`tool`, `repo`, `since`, `until`, `keyword`) | 1-hop |
 | `sessions_search` | Full-text search across raw logs (`FTS5 trigram` + short-term scan) returning snippets & `seq` | 1-hop |
 | `sessions_read` | Read verbatim events from `session_uid` in a bounded `from_seq..to_seq` window (max 200) | 2-hop |
-| `notes_search` | Search configured Obsidian/Markdown vaults & tool memories (`query`, `source`, `repo`) | 1-hop |
+| `notes_search` | Search configured Markdown/Obsidian knowledge bases & tool memories (`query`, `source`, `repo`) | 1-hop |
 | `note_read` | Read verbatim line ranges of an indexed Markdown note (max 500 lines, sandboxed) | 2-hop |
 | `sessions_query` | Run bounded, streaming read-only SQL (`SELECT`, `WITH`, `EXPLAIN`, allowlisted `PRAGMA`) | Power |
 
@@ -271,7 +271,9 @@ All **7 tools are strictly read-only**:
 Lookup order: `LOCAL_MEMORY_CONFIG` env → `./config.json` (gitignored) → `~/.local-memory/config.json` → zero-config defaults.
 
 <details>
-<summary><strong>Full <code>config.example.json</code> &amp; environment variables</strong></summary>
+<summary><strong>Starter <code>config.example.json</code>, optional KB example &amp; environment variables</strong></summary>
+
+`knowledgeBases` defaults to `[]` in `config.example.json` — leave it empty if you only need cross-agent session memory and built-in agent memory files.
 
 ```json
 {
@@ -284,24 +286,31 @@ Lookup order: `LOCAL_MEMORY_CONFIG` env → `./config.json` (gitignored) → `~/
     "qoder": { "sessionsDirs": ["~/.qoder-cn/projects", "~/.qoder/projects"] }
   },
   "knownRepos": ["my-backend-service", "my-frontend-app"],
-  "repoAliases": { "backend-wiki": "my-backend-service" },
+  "repoAliases": {},
   "workspaceRoots": ["~/workspace"],
-  "knowledgeBases": [
-    {
-      "path": "~/Documents/ObsidianVault",
-      "defaultSource": "kb-note",
-      "maxChars": 524288,
-      "skipDirs": [".git", ".obsidian", ".trash", "node_modules", "__pycache__"],
-      "skipFilenameContains": ["template"],
-      "rules": [
-        { "prefix": "02_Distilled/", "source": "kb-distilled" },
-        { "prefix": "05_Projects/", "source": "kb-repo-wiki" }
-      ]
-    }
-  ],
+  "knowledgeBases": [],
   "extraNoteDirs": [],
   "extraNoteFiles": []
 }
+```
+
+Optional: to attach a plain Markdown directory (`~/notes` or project `docs/`), or a partitioned folder / Obsidian vault, populate `knowledgeBases`:
+
+```json
+"knowledgeBases": [
+  { "path": "~/notes", "defaultSource": "kb-note" },
+  {
+    "path": "~/Documents/ObsidianVault",
+    "defaultSource": "kb-note",
+    "maxChars": 524288,
+    "skipDirs": [".git", ".obsidian", ".trash", "node_modules", "__pycache__"],
+    "skipFilenameContains": ["template"],
+    "rules": [
+      { "prefix": "02_Distilled/", "source": "kb-distilled" },
+      { "prefix": "05_Projects/", "source": "kb-repo-wiki" }
+    ]
+  }
+]
 ```
 
 **Environment variable overrides:**
@@ -341,7 +350,7 @@ node --no-warnings bin/cli.mjs --help           # Print CLI usage
 
 - [x] Byte-offset incremental tail reader for multi-MB active session files (`v0.4.0`)
 - [ ] Optional adapters for additional editors (Cursor / Windsurf / Cline)
-- [ ] Optional MCP `resources` exposure for pinned L1 vault indexes
+- [ ] Optional MCP `resources` exposure for pinned L1 note indexes
 - [ ] Publish to npm for one-line `npx local-memory-mcp` launch
 
 ---

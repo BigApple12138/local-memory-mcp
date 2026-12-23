@@ -13,6 +13,7 @@ import { redactSecrets, cleanInjectedNoise, toIsoTime, inferRepo, safeSliceStart
 import { decodeMultiFrameZstd, syncAll } from '../src/ingest.mjs';
 import { loadConfig, expandHome } from '../src/config.mjs';
 import { openWriteDb } from '../src/schema.mjs';
+import { getStatus } from '../src/mcp-server.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const cliPath = path.resolve(__dirname, '..', 'bin', 'cli.mjs');
@@ -61,6 +62,10 @@ assert.throws(() => decodeMultiFrameZstd(multiZstd, 20), /safety limit/i, 'zstd 
 
 // Relative path in config resolves against config dir (not volatile process.cwd())
 assert.equal(expandHome('./data/mem.db', path.resolve('/opt/lm')), path.resolve('/opt/lm/data/mem.db'));
+
+// Starter config.example.json ships with zero external KB / Obsidian dependencies
+const starterCfg = loadConfig(path.resolve(__dirname, '..', 'config.example.json'));
+assert.deepEqual(starterCfg.knowledgeBases, [], 'config.example.json should default knowledgeBases to []');
 
 console.log('Unit tests OK!');
 
@@ -418,6 +423,51 @@ try {
     }
 
     assert.equal(stderrBuf.trim(), '', `Expected clean stderr, got: ${stderrBuf}`);
+
+    // Zero-KB & missing-KB-path regression: works cleanly with no Obsidian / no knowledgeBases
+    const noKbDb = path.join(tmpRoot, 'data', 'no-kb.db');
+    const noKbCfgPath = writeFile('no-kb-config.json', JSON.stringify({
+      dbPath: noKbDb,
+      syncTtlMs: 60000,
+      enabledTools: ['claude-code'],
+      toolPaths: {
+        'claude-code': { sessionsDir: path.join(tmpRoot, 'claude'), noteDirs: [], noteFiles: [] },
+      },
+      knowledgeBases: [],
+      extraNoteDirs: [],
+      extraNoteFiles: [],
+    }, null, 2));
+    const noKbCfg = loadConfig(noKbCfgPath);
+    const noKbSync = syncAll({ config: noKbCfg, full: true });
+    assert.equal(noKbSync.errors, 0);
+    assert.equal(noKbSync.updatedSessions, 1);
+    assert.equal(noKbSync.updatedNotes, 0);
+    const noKbStatus = getStatus(noKbCfg, { forceSync: false });
+    assert.equal(noKbStatus.sessions_by_tool.reduce((acc, r) => acc + r.sessions, 0), 1);
+    assert.equal(noKbStatus.notes_by_source.length, 0);
+
+    const missingKbCfgPath = writeFile('missing-kb-config.json', JSON.stringify({
+      dbPath: path.join(tmpRoot, 'data', 'missing-kb.db'),
+      syncTtlMs: 60000,
+      enabledTools: ['claude-code'],
+      toolPaths: {
+        'claude-code': { sessionsDir: path.join(tmpRoot, 'claude'), noteDirs: [], noteFiles: [] },
+      },
+      knowledgeBases: [
+        { path: path.join(tmpRoot, 'missing-obsidian-vault'), defaultSource: 'kb-note' },
+      ],
+      extraNoteDirs: [],
+      extraNoteFiles: [],
+    }, null, 2));
+    const missingKbCfg = loadConfig(missingKbCfgPath);
+    const missingKbSync = syncAll({ config: missingKbCfg, full: true });
+    assert.equal(missingKbSync.errors, 0);
+    assert.equal(missingKbSync.updatedSessions, 1);
+    assert.equal(missingKbSync.updatedNotes, 0);
+    const missingKbStatus = getStatus(missingKbCfg, { forceSync: false });
+    assert.equal(missingKbStatus.sessions_by_tool.reduce((acc, r) => acc + r.sessions, 0), 1);
+    assert.equal(missingKbStatus.notes_by_source.length, 0);
+
     console.log('\nALL ISOLATED 6-AGENT, KB, PROTOCOL & SECURITY TESTS PASSED!');
   } finally {
     child.stdin.end();

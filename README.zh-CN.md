@@ -5,7 +5,7 @@
 <h3>在多个 AI 编程工具之间切换，从此不再丢失记忆与知识。</h3>
 
 <p>
-  <strong>零依赖、本地优先的 SQLite + FTS5（trigram）跨 Agent 统一记忆与 Obsidian/Markdown 知识库 MCP 服务。</strong><br/>
+  <strong>零依赖、本地优先的 SQLite + FTS5（trigram）跨 Agent 统一记忆与可选 Markdown/Obsidian 知识库 MCP 服务。</strong><br/>
   开箱打通 <strong>Claude Code</strong>、<strong>Codex（CLI &amp; 桌面端）</strong>、<strong>Antigravity</strong>、<strong>Qoder</strong>、<strong>DSH</strong> 与 <strong>WorkBuddy</strong> —— <code>$0</code> 写入成本，闲时 <code>0</code> 上下文膨胀。
 </p>
 
@@ -13,7 +13,7 @@
   <a href="https://github.com/BigApple12138/local-memory-mcp/actions/workflows/ci.yml"><img src="https://github.com/BigApple12138/local-memory-mcp/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%3E%3D22.15-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js >= 22.15" /></a>
   <img src="https://img.shields.io/badge/Dependencies-0-10b981?style=flat-square" alt="零依赖" />
-  <img src="https://img.shields.io/badge/Agents-6%20Built--in%20%2B%20Obsidian-6366f1?style=flat-square" alt="6大工具+Obsidian" />
+  <img src="https://img.shields.io/badge/Agents-6%20Built--in%20%2B%20Markdown%20KB-6366f1?style=flat-square" alt="6大工具+Markdown知识库" />
   <img src="https://img.shields.io/badge/Search-CJK%20%2B%20Latin%20FTS5-0ea5e9?style=flat-square" alt="中英文FTS5" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square" alt="MIT 协议" /></a>
 </p>
@@ -57,7 +57,7 @@
 
 ## 真实场景一览
 
-假设你昨天在 **Claude Code** 里修了一个限流令牌桶的边界 Bug，并把幂等设计规范沉淀进了 **Obsidian 知识库**；今天切到 **Antigravity**（或 **Qoder / DSH**），直接问：
+假设你昨天在 **Claude Code** 里修了一个限流令牌桶的边界 Bug，并把幂等设计规范沉淀进了本地 **Markdown 笔记**（或 Obsidian 知识库）；今天切到 **Antigravity**（或 **Qoder / DSH**），直接问：
 
 ```text
 你：“动网关中间件之前，帮我查一下昨天为什么把突发桶上限调小了，
@@ -72,7 +72,7 @@ Agent 在后台毫秒级完成精准按需拉取：
 2. sessions_read({ session_uid: "claude-code:sess-9f2a", from_seq: 40, to_seq: 45 })
    -> 拉取昨天一字不差的原始排查结论与报错上下文
 3. notes_search({ query: "幂等性", source: "kb-distilled" }) -> note_read(...)
-   -> 从你的 Obsidian 知识库精准读出第 1~45 行原文
+   -> 从你的本地 Markdown 笔记精准读出第 1~45 行原文
 ```
 
 零复制粘贴、零云端费用、零开场无关噪声。
@@ -92,7 +92,7 @@ flowchart LR
     A4["Qoder<br/>~/.qoder-cn/projects/*.jsonl"]
     A5["DSH<br/>~/.dsh/sessions/**/*.jsonl.zstd"]
     A6["WorkBuddy<br/>~/.workbuddy/projects/*.jsonl"]
-    KB["Obsidian / Markdown 知识库<br/>+ 各工具 memory/*.md"]
+    KB["可选本地 Markdown 目录<br/>(docs/、Obsidian、Logseq 等) + 各工具 memory/*.md"]
   end
 
   subgraph Core["local-memory-mcp（纯 Node 22+，0 第三方依赖）"]
@@ -112,7 +112,7 @@ flowchart LR
 ```
 
 - **L0 · 热缓存层（0 跳）**——保留你现有的 `CLAUDE.md`、`GEMINI.md`、`AGENTS.md` 硬规则。
-- **L1 · 高气味索引层（1 跳）**——多 Obsidian/Markdown 知识库（支持自定义目录分区标签）、工具记忆笔记、会话标题与预览。
+- **L1 · 高气味索引层（1 跳）**——可选本地 Markdown 目录 / Obsidian 知识库（支持自定义目录分区标签）、工具记忆笔记、会话标题与预览。
 - **L2 · 不可变事件日志（唯一事实源）**——统一汇聚 6 大 Agent 原始会话的本地 SQLite WAL + `FTS5 trigram` 全文库。
 
 ---
@@ -130,7 +130,7 @@ flowchart LR
   | **DSH** | `~/.dsh/sessions/*/*/session.v4.jsonl.zstd` | 多帧拼接 zstd 逐帧无损解码 |
   | **WorkBuddy** | `~/.workbuddy/projects/*/*.jsonl` | JSONL + `~/.workbuddy/memory/*.md` 与 `MEMORY.md` |
 - **原生中文 + 英文精准检索**：`>= 3` 字词走 SQLite `FTS5 trigram` 毫秒级倒排索引（免装中文分词器）；`1~2` 字短词（如 `AI`、`DB`、`风控`）自动回退精确扫描；连字符/路径等特殊字符安全转义不报错。
-- **无缝融合 Obsidian / Markdown 知识库**：支持挂载多个知识库，按目录前缀自定义 `source` 标签、配置仓库别名映射、自动清理已删文件，并通过 `note_read` 按行穿透长文档原文。
+- **可选融合任意本地 Markdown / Obsidian 知识库**：完全**不依赖 Obsidian**，不配任何外部知识库也能零配置用满跨 Agent 会话记忆与各工具自带记忆文件；需要挂载笔记时，指向任意本地 Markdown 文件夹（项目 `docs/`、普通笔记目录、Typora、Logseq、Notion 导出或 Obsidian 仓库均可）即可，支持按目录前缀自定义 `source` 标签、配置仓库别名映射、自动清理已删文件，并通过 `note_read` 按行穿透长文档原文。
 - **近实时、零锁争用**：读查询先走无写锁 `isSyncFresh()` 判定（缓存命中 0 写锁）；超过 20s TTL 时由跨进程互斥锁协调毫秒级增量同步。活跃追加写 JSONL 日志走 O(delta) 字节偏移尾部续读，并以首部 4 KB + 游标前 4 KB 双锚点校验防截断/轮转/边界改写（如需对大文件中间篡改强制全量重建，可执行 `sync --full`）。
 
 ---
@@ -147,12 +147,12 @@ cd local-memory-mcp
 npm test
 ```
 > [!NOTE]
-> `npm test` 在系统临时目录自动生成 6 大 Agent 合成夹具 + 模拟 Obsidian 知识库 + 安全回归测试，跑完自动销毁，绝不触碰本机真实数据。
+> `npm test` 在系统临时目录自动生成 6 大 Agent 合成夹具 + 模拟 Markdown/Obsidian 知识库 + 安全回归测试，跑完自动销毁，绝不触碰本机真实数据。
 
 ### 2. 生成本机配置（可选）
-默认**零配置开箱即用**（自动发现本机已安装工具，库文件默认在 `~/.local-memory/memory.db`）。
+默认**零配置开箱即用，无需安装 Obsidian**（自动发现本机已安装工具及其自带记忆文件，库文件默认在 `~/.local-memory/memory.db`）。
 
-如果想把数据库放到其他磁盘（如 D 盘省 C 盘空间）或挂载 Obsidian 知识库：
+如果想把数据库放到其他磁盘，或按需挂载任意本地 Markdown 文件夹（如项目 `docs/`、普通笔记、Logseq、Obsidian 仓库等）：
 ```bash
 npm run init-config -- ./config.json
 # 编辑 ./config.json（已在 .gitignore 中屏蔽，不会误提交）
@@ -260,7 +260,7 @@ args = ["--no-warnings", "/path/to/local-memory-mcp/bin/cli.mjs"]
 | `sessions_list` | 列出 6 大工具最近会话（支持按 `tool` / `repo` / `since` / `until` / `keyword` 过滤） | 1 跳 |
 | `sessions_search` | 跨工具原始会话全文搜索（`FTS5 trigram` + 短词扫描），返回片段与 `seq` | 1 跳 |
 | `sessions_read` | 按 `session_uid` 与 `from_seq..to_seq` 拉取无损原文窗口（单次上限 200 条） | 2 跳 |
-| `notes_search` | 检索已配置的 Obsidian/Markdown 知识库与工具笔记（支持 `source` / `repo`） | 1 跳 |
+| `notes_search` | 检索已配置的 Markdown/Obsidian 知识库与工具笔记（支持 `source` / `repo`） | 1 跳 |
 | `note_read` | 按 `file_path` 与行号范围读取原文（单次上限 500 行，含根目录沙箱） | 2 跳 |
 | `sessions_query` | 执行受限流式只读 SQL（`SELECT` / `WITH` / `EXPLAIN` / 白名单只读 `PRAGMA`） | 高阶 |
 
@@ -271,7 +271,9 @@ args = ["--no-warnings", "/path/to/local-memory-mcp/bin/cli.mjs"]
 配置加载优先级：`LOCAL_MEMORY_CONFIG` 环境变量 → `./config.json`（已 gitignore）→ `~/.local-memory/config.json` → 零配置默认。
 
 <details>
-<summary><strong>完整 <code>config.example.json</code>、环境变量与 CLI 命令</strong></summary>
+<summary><strong>默认 <code>config.example.json</code>、可选知识库示例与环境变量</strong></summary>
+
+`config.example.json` 中 `knowledgeBases` 默认为 `[]` —— 如果只使用跨 Agent 会话记忆与各工具自带记忆文件，直接留空即可。
 
 ```json
 {
@@ -284,24 +286,31 @@ args = ["--no-warnings", "/path/to/local-memory-mcp/bin/cli.mjs"]
     "qoder": { "sessionsDirs": ["~/.qoder-cn/projects", "~/.qoder/projects"] }
   },
   "knownRepos": ["my-backend-service", "my-frontend-app"],
-  "repoAliases": { "backend-wiki": "my-backend-service" },
+  "repoAliases": {},
   "workspaceRoots": ["~/workspace"],
-  "knowledgeBases": [
-    {
-      "path": "~/Documents/ObsidianVault",
-      "defaultSource": "kb-note",
-      "maxChars": 524288,
-      "skipDirs": [".git", ".obsidian", ".trash", "node_modules", "__pycache__"],
-      "skipFilenameContains": ["template"],
-      "rules": [
-        { "prefix": "02_Distilled/", "source": "kb-distilled" },
-        { "prefix": "05_Projects/", "source": "kb-repo-wiki" }
-      ]
-    }
-  ],
+  "knowledgeBases": [],
   "extraNoteDirs": [],
   "extraNoteFiles": []
 }
+```
+
+可选：如需挂载普通 Markdown 目录（如 `~/notes` 或项目 `docs/`），或带目录分区的知识库 / Obsidian 仓库，按需填入 `knowledgeBases`：
+
+```json
+"knowledgeBases": [
+  { "path": "~/notes", "defaultSource": "kb-note" },
+  {
+    "path": "~/Documents/ObsidianVault",
+    "defaultSource": "kb-note",
+    "maxChars": 524288,
+    "skipDirs": [".git", ".obsidian", ".trash", "node_modules", "__pycache__"],
+    "skipFilenameContains": ["template"],
+    "rules": [
+      { "prefix": "02_Distilled/", "source": "kb-distilled" },
+      { "prefix": "05_Projects/", "source": "kb-repo-wiki" }
+    ]
+  }
+]
 ```
 
 **环境变量覆盖：**
