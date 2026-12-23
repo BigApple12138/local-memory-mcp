@@ -1,6 +1,6 @@
 {
   "name": "local-memory-mcp",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Zero-dependency local SQLite + FTS5 (trigram) unified memory & Obsidian/Markdown knowledge-base MCP server across coding agents (Claude Code, Codex, Antigravity, Qoder, DSH, WorkBuddy), inspired by The Bitter Lesson for Agent Memory.",
   "type": "module",
   "license": "MIT",
@@ -30,10 +30,12 @@
   "engines": {
     "node": ">=22.15.0"
   },
+  "main": "./src/mcp-server.mjs",
   "bin": {
     "local-memory-mcp": "./bin/cli.mjs"
   },
   "exports": {
+    ".": "./src/mcp-server.mjs",
     "./config": "./src/config.mjs",
     "./ingest": "./src/ingest.mjs",
     "./schema": "./src/schema.mjs",
@@ -51,6 +53,7 @@
     "bin/",
     "src/",
     "docs/",
+    "test/",
     "mcp-server.mjs",
     "ingest.mjs",
     "config.example.json",

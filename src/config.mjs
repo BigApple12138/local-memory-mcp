@@ -6,8 +6,9 @@ import { fileURLToPath } from 'node:url';
 
 export const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const DEFAULT_TOOLS = ['claude-code', 'codex', 'antigravity', 'qoder', 'dsh', 'workbuddy'];
+export const DEFAULT_NOTE_MAX_CHARS = 524288; // 512 KB full-text indexing (avoids mid-doc blind spots)
 
-export function expandHome(p) {
+export function expandHome(p, baseDir = '') {
   if (!p || typeof p !== 'string') return '';
   const trimmed = p.trim();
   if (!trimmed) return '';
@@ -15,10 +16,14 @@ export function expandHome(p) {
   if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
     return path.resolve(os.homedir(), trimmed.slice(2));
   }
+  if (baseDir && !path.isAbsolute(trimmed)) {
+    return path.resolve(baseDir, trimmed);
+  }
   return path.resolve(trimmed);
 }
 
 function defaultToolPaths(home) {
+  const codexHome = process.env.CODEX_HOME ? expandHome(process.env.CODEX_HOME) : path.join(home, '.codex');
   return {
     'claude-code': {
       sessionsDir: path.join(home, '.claude', 'projects'),
@@ -26,9 +31,9 @@ function defaultToolPaths(home) {
       noteFiles: [path.join(home, '.claude', 'CLAUDE.md')],
     },
     codex: {
-      sessionsDir: path.join(home, '.codex', 'sessions'),
+      sessionsDir: path.join(codexHome, 'sessions'),
       noteDirs: [],
-      noteFiles: [path.join(home, '.codex', 'AGENTS.md')],
+      noteFiles: [path.join(codexHome, 'AGENTS.md')],
     },
     antigravity: {
       sessionsDir: path.join(home, '.gemini', 'antigravity', 'brain'),
@@ -67,24 +72,23 @@ export function resolveConfigPath() {
   return '';
 }
 
-function mergeToolPaths(defaults, overrides = {}) {
+function mergeToolPaths(defaults, overrides = {}, baseDir = '') {
   const merged = {};
   for (const [tool, def] of Object.entries(defaults)) {
     const ov = overrides?.[tool] || {};
     const out = { ...def };
     if (ov.sessionsDir !== undefined) {
-      const expanded = ov.sessionsDir ? expandHome(ov.sessionsDir) : '';
+      const expanded = ov.sessionsDir ? expandHome(ov.sessionsDir, baseDir) : '';
       out.sessionsDir = expanded;
-      // Also allow singular sessionsDir to override plural sessionsDirs (e.g. qoder)
       if (Array.isArray(def.sessionsDirs) && ov.sessionsDirs === undefined) {
         out.sessionsDirs = expanded ? [expanded] : [];
       }
     }
     if (Array.isArray(ov.sessionsDirs)) {
-      out.sessionsDirs = ov.sessionsDirs.filter(Boolean).map(expandHome);
+      out.sessionsDirs = ov.sessionsDirs.filter(Boolean).map((p) => expandHome(p, baseDir));
     }
-    if (Array.isArray(ov.noteDirs)) out.noteDirs = ov.noteDirs.filter(Boolean).map(expandHome);
-    if (Array.isArray(ov.noteFiles)) out.noteFiles = ov.noteFiles.filter(Boolean).map(expandHome);
+    if (Array.isArray(ov.noteDirs)) out.noteDirs = ov.noteDirs.filter(Boolean).map((p) => expandHome(p, baseDir));
+    if (Array.isArray(ov.noteFiles)) out.noteFiles = ov.noteFiles.filter(Boolean).map((p) => expandHome(p, baseDir));
     merged[tool] = out;
   }
   return merged;
@@ -93,24 +97,36 @@ function mergeToolPaths(defaults, overrides = {}) {
 export function loadConfig(explicitPath = '') {
   const home = os.homedir();
   const configPath = explicitPath ? expandHome(explicitPath) : resolveConfigPath();
+  const baseDir = configPath ? path.dirname(configPath) : '';
   let raw = {};
-  if (configPath && fs.existsSync(configPath)) {
-    try {
-      raw = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-    } catch (err) {
-      throw new Error(`Failed to parse config file ${configPath}: ${err.message}`);
+  if (configPath) {
+    if (fs.existsSync(configPath)) {
+      try {
+        raw = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      } catch (err) {
+        throw new Error(`Failed to parse config file ${configPath}: ${err.message}`);
+      }
+    } else if (process.env.LOCAL_MEMORY_DEBUG === '1') {
+      process.stderr.write(`[local-memory-mcp] config not found: ${configPath}, using defaults\n`);
     }
   }
 
   const envDb = process.env.LOCAL_MEMORY_DB_PATH;
   const rawDbPath = typeof raw.dbPath === 'string' && raw.dbPath.trim() ? raw.dbPath : '';
-  const dbPath = expandHome(envDb || rawDbPath || path.join(home, '.local-memory', 'memory.db'));
+  const dbPath = envDb
+    ? expandHome(envDb)
+    : expandHome(rawDbPath || path.join(home, '.local-memory', 'memory.db'), baseDir);
 
   const envTtl = process.env.LOCAL_MEMORY_SYNC_TTL_MS !== undefined
     ? Number(process.env.LOCAL_MEMORY_SYNC_TTL_MS)
     : undefined;
   const rawTtl = envTtl !== undefined ? envTtl : Number(raw.syncTtlMs ?? 20000);
   const syncTtlMs = Number.isFinite(rawTtl) && rawTtl >= 0 ? rawTtl : 20000;
+
+  const rawNoteMax = Number(raw.noteMaxChars ?? DEFAULT_NOTE_MAX_CHARS);
+  const noteMaxChars = Number.isFinite(rawNoteMax)
+    ? Math.max(4000, Math.min(Math.trunc(rawNoteMax), 1048576))
+    : DEFAULT_NOTE_MAX_CHARS;
 
   let enabledTools;
   if (Array.isArray(raw.enabledTools)) {
@@ -136,16 +152,18 @@ export function loadConfig(explicitPath = '') {
   }
 
   const workspaceRoots = Array.isArray(raw.workspaceRoots)
-    ? raw.workspaceRoots.filter(Boolean).map(expandHome)
+    ? raw.workspaceRoots.filter(Boolean).map((p) => expandHome(p, baseDir))
     : [];
 
   const knowledgeBases = Array.isArray(raw.knowledgeBases)
     ? raw.knowledgeBases
         .filter((kb) => kb && kb.path)
         .map((kb) => ({
-          path: expandHome(kb.path),
+          path: expandHome(kb.path, baseDir),
           defaultSource: String(kb.defaultSource || 'kb-note').toLowerCase(),
-          maxChars: Number.isFinite(Number(kb.maxChars)) ? Math.max(2000, Math.min(Number(kb.maxChars), 200000)) : 80000,
+          maxChars: Number.isFinite(Number(kb.maxChars))
+            ? Math.max(4000, Math.min(Math.trunc(Number(kb.maxChars)), 1048576))
+            : noteMaxChars,
           skipDirs: Array.isArray(kb.skipDirs)
             ? kb.skipDirs
             : ['.git', '.obsidian', '.trash', 'node_modules', '__pycache__'],
@@ -167,21 +185,22 @@ export function loadConfig(explicitPath = '') {
   const extraNoteDirs = Array.isArray(raw.extraNoteDirs)
     ? raw.extraNoteDirs
         .filter((d) => d && d.path && d.source)
-        .map((d) => ({ path: expandHome(d.path), source: String(d.source).toLowerCase() }))
+        .map((d) => ({ path: expandHome(d.path, baseDir), source: String(d.source).toLowerCase() }))
     : [];
 
   const extraNoteFiles = Array.isArray(raw.extraNoteFiles)
     ? raw.extraNoteFiles
         .filter((f) => f && f.path && f.source)
-        .map((f) => ({ path: expandHome(f.path), source: String(f.source).toLowerCase() }))
+        .map((f) => ({ path: expandHome(f.path, baseDir), source: String(f.source).toLowerCase() }))
     : [];
 
   return {
     configPath,
     dbPath,
     syncTtlMs,
+    noteMaxChars,
     enabledTools,
-    toolPaths: mergeToolPaths(defaultToolPaths(home), raw.toolPaths),
+    toolPaths: mergeToolPaths(defaultToolPaths(home), raw.toolPaths, baseDir),
     knownRepos,
     repoAliases,
     workspaceRoots,

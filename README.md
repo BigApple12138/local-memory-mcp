@@ -6,7 +6,7 @@
 
 <p>
   <strong>Zero-dependency, local-first SQLite + FTS5 (trigram) unified memory &amp; Obsidian/Markdown knowledge-base MCP server.</strong><br/>
-  Unifies <strong>Claude Code</strong>, <strong>Codex CLI</strong>, <strong>Antigravity</strong>, <strong>Qoder</strong>, <strong>DSH</strong>, and <strong>WorkBuddy</strong> — with <code>$0</code> ingest cost and <code>0</code> idle context bloat.
+  Unifies <strong>Claude Code</strong>, <strong>Codex (CLI &amp; Desktop App)</strong>, <strong>Antigravity</strong>, <strong>Qoder</strong>, <strong>DSH</strong>, and <strong>WorkBuddy</strong> — with <code>$0</code> ingest cost and <code>0</code> idle context bloat.
 </p>
 
 <p>
@@ -124,7 +124,7 @@ flowchart LR
   | Agent | Default Log Path | Format & Extras |
   | :--- | :--- | :--- |
   | **Claude Code** | `~/.claude/projects/*/*.jsonl` | JSONL + `~/.claude/CLAUDE.md` |
-  | **OpenAI Codex CLI** | `~/.codex/sessions/**/*.jsonl` | JSONL (`response_item` / `event_msg`) + `~/.codex/AGENTS.md` |
+  | **OpenAI Codex (CLI & Desktop App)** | `~/.codex/sessions/**/*.jsonl` (`$CODEX_HOME`) | JSONL (`response_item` / `event_msg`) + `AGENTS.md` |
   | **Antigravity** | `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl` | JSONL (`USER_INPUT` / `PLANNER_RESPONSE`) |
   | **Qoder** | `~/.qoder-cn/projects/*/*.jsonl`, `~/.qoder/projects/*/*.jsonl` | JSONL + `~/.qoder-cn/memory/*.md` |
   | **DSH** | `~/.dsh/sessions/*/*/session.v4.jsonl.zstd` | Concatenated multi-frame zstd frame-by-frame decoder |
@@ -210,7 +210,7 @@ Replace `/path/to/local-memory-mcp` with your clone path (on Windows, escape bac
 </details>
 
 <details>
-<summary><strong>OpenAI Codex CLI (<code>~/.codex/config.toml</code>)</strong></summary>
+<summary><strong>OpenAI Codex CLI / Desktop App (<code>~/.codex/config.toml</code>)</strong></summary>
 
 ```toml
 [mcp_servers.local-memory]
@@ -277,6 +277,7 @@ Lookup order: `LOCAL_MEMORY_CONFIG` env → `./config.json` (gitignored) → `~/
 {
   "dbPath": "~/.local-memory/memory.db",
   "syncTtlMs": 20000,
+  "noteMaxChars": 524288,
   "enabledTools": ["claude-code", "codex", "antigravity", "qoder", "dsh", "workbuddy"],
   "toolPaths": {
     "claude-code": { "sessionsDir": "~/.claude/projects" },
@@ -289,7 +290,7 @@ Lookup order: `LOCAL_MEMORY_CONFIG` env → `./config.json` (gitignored) → `~/
     {
       "path": "~/Documents/ObsidianVault",
       "defaultSource": "kb-note",
-      "maxChars": 80000,
+      "maxChars": 524288,
       "skipDirs": [".git", ".obsidian", ".trash", "node_modules", "__pycache__"],
       "skipFilenameContains": ["template"],
       "rules": [
@@ -338,7 +339,7 @@ node --no-warnings bin/cli.mjs --help           # Print CLI usage
 
 ## Roadmap
 
-- [ ] Byte-offset incremental tail reader for multi-MB active session files
+- [x] Byte-offset incremental tail reader for multi-MB active session files (`v0.4.0`)
 - [ ] Optional adapters for additional editors (Cursor / Windsurf / Cline)
 - [ ] Optional MCP `resources` exposure for pinned L1 vault indexes
 - [ ] Publish to npm for one-line `npx local-memory-mcp` launch

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { loadConfig } from './config.mjs';
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 4;
 
 export function getDefaultDbPath() {
   return loadConfig().dbPath;
@@ -64,7 +64,11 @@ export function initSchema(db) {
       source_path   TEXT NOT NULL,
       source_key    TEXT DEFAULT '',
       file_mtime_ms INTEGER DEFAULT 0,
-      file_size     INTEGER DEFAULT 0
+      file_size     INTEGER DEFAULT 0,
+      byte_offset   INTEGER DEFAULT 0,
+      last_seq      INTEGER DEFAULT 0,
+      head_hash     TEXT DEFAULT '',
+      tail_hash     TEXT DEFAULT ''
     );
 
     CREATE INDEX IF NOT EXISTS idx_sessions_tool_updated ON sessions(tool, updated_at DESC);
@@ -121,9 +125,11 @@ export function initSchema(db) {
       repo          TEXT DEFAULT '',
       file_path     TEXT NOT NULL,
       updated_at    TEXT DEFAULT '',
-      file_mtime_ms INTEGER DEFAULT 0,
-      file_size     INTEGER DEFAULT 0,
-      content       TEXT NOT NULL
+      file_mtime_ms     INTEGER DEFAULT 0,
+      file_size         INTEGER DEFAULT 0,
+      truncated         INTEGER DEFAULT 0,
+      max_chars_applied INTEGER DEFAULT 0,
+      content           TEXT NOT NULL
     );
 
     CREATE INDEX IF NOT EXISTS idx_notes_source_updated ON notes(source, updated_at DESC);
@@ -164,5 +170,32 @@ export function initSchema(db) {
   if (!cols.has('source_key')) {
     db.exec(`ALTER TABLE sessions ADD COLUMN source_key TEXT DEFAULT '';`);
   }
+  if (!cols.has('byte_offset')) {
+    db.exec(`ALTER TABLE sessions ADD COLUMN byte_offset INTEGER DEFAULT 0;`);
+  }
+  if (!cols.has('last_seq')) {
+    db.exec(`ALTER TABLE sessions ADD COLUMN last_seq INTEGER DEFAULT 0;`);
+  }
+  if (!cols.has('head_hash')) {
+    db.exec(`ALTER TABLE sessions ADD COLUMN head_hash TEXT DEFAULT '';`);
+  }
+  if (!cols.has('tail_hash')) {
+    db.exec(`ALTER TABLE sessions ADD COLUMN tail_hash TEXT DEFAULT '';`);
+  }
   db.exec(`CREATE INDEX IF NOT EXISTS idx_sessions_source_key ON sessions(source_key);`);
+
+  const noteCols = new Set(db.prepare(`PRAGMA table_info(notes);`).all().map((c) => c.name));
+  let migratedNotes = false;
+  if (!noteCols.has('truncated')) {
+    db.exec(`ALTER TABLE notes ADD COLUMN truncated INTEGER DEFAULT 0;`);
+    migratedNotes = true;
+  }
+  if (!noteCols.has('max_chars_applied')) {
+    db.exec(`ALTER TABLE notes ADD COLUMN max_chars_applied INTEGER DEFAULT 0;`);
+    migratedNotes = true;
+  }
+  if (migratedNotes) {
+    // Conservatively flag legacy notes >= 19KB so both 20KB and 80KB old truncations auto-upgrade cleanly
+    db.exec(`UPDATE notes SET truncated = 1 WHERE max_chars_applied = 0 AND length(content) >= 19000;`);
+  }
 }
