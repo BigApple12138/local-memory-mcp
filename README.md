@@ -10,6 +10,7 @@
 </p>
 
 <p>
+  <a href="https://github.com/BigApple12138/local-memory-mcp/actions/workflows/ci.yml"><img src="https://github.com/BigApple12138/local-memory-mcp/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%3E%3D22.15-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js >= 22.15" /></a>
   <img src="https://img.shields.io/badge/Dependencies-0-10b981?style=flat-square" alt="Zero Dependencies" />
   <img src="https://img.shields.io/badge/Agents-6%20Built--in%20%2B%20Obsidian-6366f1?style=flat-square" alt="6 Agents + Obsidian" />
