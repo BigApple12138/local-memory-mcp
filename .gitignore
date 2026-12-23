@@ -1,0 +1,25 @@
+# Local user configuration (contains machine-specific paths / repo lists)
+config.json
+*.local.json
+
+# SQLite databases, WAL/rollback journals, and sync locks
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sync.lock
+data/
+
+# Environment & IDE junk
+.env
+.env.*
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
+node_modules/

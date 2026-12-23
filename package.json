@@ -1,0 +1,60 @@
+{
+  "name": "local-memory-mcp",
+  "version": "0.3.0",
+  "description": "Zero-dependency local SQLite + FTS5 (trigram) unified memory & Obsidian/Markdown knowledge-base MCP server across coding agents (Claude Code, Codex, Antigravity, Qoder, DSH, WorkBuddy), inspired by The Bitter Lesson for Agent Memory.",
+  "type": "module",
+  "license": "MIT",
+  "author": "BigApple12138",
+  "homepage": "https://github.com/BigApple12138/local-memory-mcp#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/BigApple12138/local-memory-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/BigApple12138/local-memory-mcp/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "agent-memory",
+    "sqlite",
+    "fts5",
+    "obsidian",
+    "claude-code",
+    "codex",
+    "antigravity",
+    "qoder",
+    "local-first",
+    "zero-dependency"
+  ],
+  "engines": {
+    "node": ">=22.15.0"
+  },
+  "bin": {
+    "local-memory-mcp": "./bin/cli.mjs"
+  },
+  "exports": {
+    "./config": "./src/config.mjs",
+    "./ingest": "./src/ingest.mjs",
+    "./schema": "./src/schema.mjs",
+    "./redact": "./src/redact.mjs"
+  },
+  "scripts": {
+    "start": "node --no-warnings ./bin/cli.mjs",
+    "sync": "node --no-warnings ./bin/cli.mjs sync",
+    "sync:full": "node --no-warnings ./bin/cli.mjs sync --full",
+    "status": "node --no-warnings ./bin/cli.mjs status",
+    "init-config": "node --no-warnings ./bin/cli.mjs init-config",
+    "test": "node --no-warnings ./test/selftest.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "mcp-server.mjs",
+    "ingest.mjs",
+    "config.example.json",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE"
+  ]
+}

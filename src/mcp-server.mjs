@@ -1,0 +1,785 @@
+// Zero-dependency stdio MCP Server for local multi-agent L1/L2 memory + Markdown/Obsidian KB.
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { loadConfig, DEFAULT_TOOLS } from './config.mjs';
+import { openReadDb } from './schema.mjs';
+import { syncAll, isSyncFresh, getAllowedNoteRoots } from './ingest.mjs';
+import { MAX_NOTE_FILE_BYTES, redactSecrets, safeSliceStart, normalizeDateBound, normalizePathKey } from './redact.mjs';
+
+const SERVER_INFO = {
+  name: 'local-memory-mcp',
+  version: '0.3.0',
+};
+
+const SUPPORTED_PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
+const VALID_TOOLS = new Set(DEFAULT_TOOLS);
+const VALID_ROLES = new Set(['user', 'assistant', 'tool', 'summary']);
+const SOURCE_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
+const ALLOWED_PRAGMAS = new Set([
+  'table_info', 'index_list', 'index_info', 'foreign_key_list', 'database_list', 'user_version', 'query_only',
+]);
+
+function toInt(val, def, min, max) {
+  if (val === undefined || val === null || val === '') return def;
+  const n = Number(val);
+  if (!Number.isFinite(n)) return def;
+  return Math.min(Math.max(Math.trunc(n), min), max);
+}
+
+function validateEnum(name, val, allowed) {
+  if (val === undefined || val === null || val === '') return '';
+  if (typeof val !== 'string') throw new Error(`Invalid ${name}: must be a string`);
+  const v = val.trim().toLowerCase();
+  if (!allowed.has(v)) {
+    throw new Error(`Invalid ${name}="${val}". Allowed: ${[...allowed].join(', ')}`);
+  }
+  return v;
+}
+
+function validateSource(val) {
+  if (val === undefined || val === null || val === '') return '';
+  if (typeof val !== 'string') throw new Error('Invalid source: must be a string');
+  const v = val.trim().toLowerCase();
+  if (!SOURCE_SLUG_RE.test(v)) {
+    throw new Error(`Invalid source="${val}": must match ${SOURCE_SLUG_RE}`);
+  }
+  return v;
+}
+
+function ensureSynced(cfg, force = false) {
+  try {
+    if (!force && isSyncFresh(cfg.dbPath, cfg.syncTtlMs)) {
+      return { skipped: true, reason: 'fresh' };
+    }
+    const exists = fs.existsSync(cfg.dbPath);
+    return syncAll({ config: cfg, maxAgeMs: (!exists || force) ? 0 : cfg.syncTtlMs });
+  } catch (err) {
+    if (process.env.LOCAL_MEMORY_DEBUG === '1') {
+      process.stderr.write(`[local-memory-mcp] sync warning: ${err.message}\n`);
+    }
+    return { skipped: true, error: err.message };
+  }
+}
+
+function buildSnippet(text, terms, radius = 140) {
+  if (!text) return '';
+  const flat = text.replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (flat.length <= radius * 2) return flat;
+  const lower = flat.toLowerCase();
+  let bestPos = -1;
+  for (const t of terms) {
+    const idx = lower.indexOf(t.toLowerCase());
+    if (idx !== -1 && (bestPos === -1 || idx < bestPos)) bestPos = idx;
+  }
+  if (bestPos === -1) return safeSliceStart(flat, radius * 2) + '...';
+  const start = Math.max(0, bestPos - Math.floor(radius * 0.6));
+  const end = Math.min(flat.length, start + radius * 2);
+  const prefix = start > 0 ? '...' : '';
+  const suffix = end < flat.length ? '...' : '';
+  return `${prefix}${safeSliceStart(flat.slice(start), end - start)}${suffix}`;
+}
+
+function escapeFtsPhrase(term) {
+  return `"${term.replace(/"/g, '""')}"`;
+}
+
+function parseQueryTerms(query) {
+  return String(query || '')
+    .trim()
+    .split(/\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 8);
+}
+
+function charLen(str) {
+  return [...str].length;
+}
+
+function getFileSize(p) {
+  try { return fs.statSync(p).size; } catch { return 0; }
+}
+
+function resolveRealSafe(p) {
+  try { return normalizePathKey(fs.realpathSync(p)); } catch { return normalizePathKey(p); }
+}
+
+function isUnderAllowedNoteRoots(realFilePath, cfg) {
+  const roots = getAllowedNoteRoots(cfg).map(resolveRealSafe);
+  for (const root of roots) {
+    if (!root) continue;
+    if (realFilePath === root) return true;
+    const sep = root.endsWith(path.sep) ? '' : path.sep;
+    if (realFilePath.startsWith(root + sep)) return true;
+  }
+  return false;
+}
+
+export function getStatus(cfg = loadConfig(), { forceSync = false } = {}) {
+  const syncRes = ensureSynced(cfg, forceSync);
+  const db = openReadDb(cfg.dbPath);
+  try {
+    const byTool = db.prepare(`
+      SELECT tool,
+             COUNT(*) AS sessions,
+             COALESCE(SUM(turn_count), 0) AS turns,
+             COALESCE(SUM(event_count), 0) AS events,
+             MAX(updated_at) AS latest_updated_at
+      FROM sessions
+      GROUP BY tool
+      ORDER BY tool
+    `).all();
+    const byNote = db.prepare(`
+      SELECT source, COUNT(*) AS notes, MAX(updated_at) AS latest_updated_at
+      FROM notes
+      GROUP BY source
+      ORDER BY source
+    `).all();
+    const lastSync = db.prepare(`SELECT value FROM meta WHERE key = 'last_sync_iso'`).get()?.value || '';
+    const mainBytes = getFileSize(cfg.dbPath);
+    const walBytes = getFileSize(`${cfg.dbPath}-wal`);
+    return {
+      config_path: cfg.configPath || '(defaults)',
+      db_path: cfg.dbPath,
+      db_size_mb: Number((mainBytes / (1024 * 1024)).toFixed(2)),
+      wal_size_mb: Number((walBytes / (1024 * 1024)).toFixed(2)),
+      last_sync_iso: lastSync,
+      last_sync_action: syncRes,
+      sessions_by_tool: byTool,
+      notes_by_source: byNote,
+    };
+  } finally {
+    db.close();
+  }
+}
+
+function toolMemoryStatus(args = {}, cfg) {
+  const forceSync = args.force_sync === true || args.force_sync === 'true';
+  return getStatus(cfg, { forceSync });
+}
+
+function toolSessionsList(args = {}, cfg) {
+  const syncRes = ensureSynced(cfg, false);
+  const limit = toInt(args.limit, 20, 1, 100);
+  const tool = validateEnum('tool', args.tool, VALID_TOOLS);
+  const where = [];
+  const params = [];
+
+  if (tool) { where.push('tool = ?'); params.push(tool); }
+  if (args.repo) { where.push('repo LIKE ?'); params.push(`%${String(args.repo)}%`); }
+  if (args.since) {
+    const s = normalizeDateBound(String(args.since), false);
+    if (!s) throw new Error(`Invalid since timestamp: ${args.since}`);
+    where.push('updated_at >= ?');
+    params.push(s);
+  }
+  if (args.until) {
+    const u = normalizeDateBound(String(args.until), true);
+    if (!u) throw new Error(`Invalid until timestamp: ${args.until}`);
+    where.push('updated_at <= ?');
+    params.push(u);
+  }
+  if (args.keyword) {
+    where.push('(title LIKE ? OR preview LIKE ? OR cwd LIKE ?)');
+    const kw = `%${String(args.keyword)}%`;
+    params.push(kw, kw, kw);
+  }
+
+  const sql = `
+    SELECT session_uid, tool, repo, title, started_at, updated_at, turn_count, event_count, preview
+    FROM sessions
+    ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+    ORDER BY updated_at DESC
+    LIMIT ?
+  `;
+  params.push(limit);
+
+  const db = openReadDb(cfg.dbPath);
+  try {
+    const rows = db.prepare(sql).all(...params);
+    const out = { count: rows.length, sessions: rows };
+    if (syncRes?.errors > 0 || syncRes?.error) out.sync_warning = syncRes;
+    return out;
+  } finally {
+    db.close();
+  }
+}
+
+function toolSessionsSearch(args = {}, cfg) {
+  const syncRes = ensureSynced(cfg, false);
+  const terms = parseQueryTerms(args.query);
+  if (!terms.length) throw new Error('query is required and must be non-empty');
+
+  const limit = toInt(args.limit, 15, 1, 50);
+  const tool = validateEnum('tool', args.tool, VALID_TOOLS);
+  const role = validateEnum('role', args.role, VALID_ROLES);
+
+  const longTerms = terms.filter((t) => charLen(t) >= 3);
+  const shortTerms = terms.filter((t) => charLen(t) < 3);
+
+  const where = [];
+  const params = [];
+
+  if (tool) { where.push('s.tool = ?'); params.push(tool); }
+  if (args.repo) { where.push('s.repo LIKE ?'); params.push(`%${String(args.repo)}%`); }
+  if (args.since) {
+    const s = normalizeDateBound(String(args.since), false);
+    if (!s) throw new Error(`Invalid since timestamp: ${args.since}`);
+    where.push('e.created_at >= ?');
+    params.push(s);
+  }
+  if (role) { where.push('e.role = ?'); params.push(role); }
+  for (const st of shortTerms) {
+    where.push('(instr(lower(e.content), lower(?)) > 0 OR instr(lower(e.files_touched), lower(?)) > 0)');
+    params.push(st, st);
+  }
+
+  const db = openReadDb(cfg.dbPath);
+  try {
+    let rows;
+    if (longTerms.length > 0) {
+      const matchExpr = longTerms.map(escapeFtsPhrase).join(' AND ');
+      rows = db.prepare(`
+        SELECT e.session_uid, s.tool, s.repo, s.title, e.seq, e.role, e.created_at,
+               e.content, e.files_touched, bm25(events_fts) AS rank
+        FROM events_fts
+        JOIN events e ON e.id = events_fts.rowid
+        JOIN sessions s ON s.session_uid = e.session_uid
+        WHERE events_fts MATCH ?
+        ${where.length ? 'AND ' + where.join(' AND ') : ''}
+        ORDER BY rank ASC, e.created_at DESC
+        LIMIT ?
+      `).all(matchExpr, ...params, limit);
+    } else {
+      rows = db.prepare(`
+        SELECT e.session_uid, s.tool, s.repo, s.title, e.seq, e.role, e.created_at,
+               e.content, e.files_touched, 0 AS rank
+        FROM events e
+        JOIN sessions s ON s.session_uid = e.session_uid
+        ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+        ORDER BY e.created_at DESC
+        LIMIT ?
+      `).all(...params, limit);
+    }
+
+    const out = {
+      query: args.query,
+      mode: longTerms.length > 0 ? 'fts5-trigram' : 'short-term-scan',
+      count: rows.length,
+      hits: rows.map((r) => ({
+        session_uid: r.session_uid,
+        tool: r.tool,
+        repo: r.repo,
+        title: r.title,
+        seq: r.seq,
+        role: r.role,
+        created_at: r.created_at,
+        snippet: buildSnippet(r.content, terms, 160),
+        files_touched: r.files_touched ? r.files_touched.split('\n').slice(0, 5) : [],
+      })),
+    };
+    if (syncRes?.errors > 0 || syncRes?.error) out.sync_warning = syncRes;
+    return out;
+  } finally {
+    db.close();
+  }
+}
+
+function toolSessionsRead(args = {}, cfg) {
+  ensureSynced(cfg, false);
+  const sessionUid = String(args.session_uid || '').trim();
+  if (!sessionUid) throw new Error('session_uid is required');
+
+  const fromSeq = toInt(args.from_seq, 1, 1, 1000000);
+  const requestedTo = toInt(args.to_seq, fromSeq + 19, fromSeq, 1000000);
+  const toSeq = Math.min(requestedTo, fromSeq + 199);
+  const maxChars = toInt(args.max_chars, 16000, 1000, 40000);
+
+  const db = openReadDb(cfg.dbPath);
+  try {
+    const session = db.prepare(`
+      SELECT session_uid, tool, repo, cwd, title, started_at, updated_at, turn_count, event_count, source_path
+      FROM sessions WHERE session_uid = ?
+    `).get(sessionUid);
+    if (!session) throw new Error(`Session not found: ${sessionUid}`);
+
+    const rows = db.prepare(`
+      SELECT seq, role, event_type, created_at, content, tool_names, files_touched
+      FROM events
+      WHERE session_uid = ? AND seq BETWEEN ? AND ?
+      ORDER BY seq ASC
+    `).all(sessionUid, fromSeq, toSeq);
+
+    const outEvents = [];
+    let usedChars = 0;
+    let truncated = requestedTo > toSeq;
+    for (const r of rows) {
+      const remaining = maxChars - usedChars;
+      if (remaining <= 100) { truncated = true; break; }
+      let content = r.content;
+      if (content.length > remaining) {
+        content = safeSliceStart(content, remaining - 30) + '...[truncated]';
+        truncated = true;
+      }
+      usedChars += content.length;
+      outEvents.push({
+        seq: r.seq, role: r.role, event_type: r.event_type,
+        created_at: r.created_at, tool_names: r.tool_names, content,
+      });
+    }
+
+    return {
+      session,
+      window: { from_seq: fromSeq, to_seq: toSeq, returned: outEvents.length, truncated },
+      events: outEvents,
+    };
+  } finally {
+    db.close();
+  }
+}
+
+function toolNotesSearch(args = {}, cfg) {
+  const syncRes = ensureSynced(cfg, false);
+  const limit = toInt(args.limit, 15, 1, 50);
+  const source = validateSource(args.source);
+  const terms = parseQueryTerms(args.query || '');
+  const longTerms = terms.filter((t) => charLen(t) >= 3);
+  const shortTerms = terms.filter((t) => charLen(t) < 3);
+
+  const where = [];
+  const params = [];
+  if (source) { where.push('n.source = ?'); params.push(source); }
+  if (args.repo) { where.push('n.repo LIKE ?'); params.push(`%${String(args.repo)}%`); }
+  for (const st of shortTerms) {
+    where.push('(instr(lower(n.title), lower(?)) > 0 OR instr(lower(n.content), lower(?)) > 0)');
+    params.push(st, st);
+  }
+
+  const db = openReadDb(cfg.dbPath);
+  try {
+    let rows;
+    if (longTerms.length > 0) {
+      const matchExpr = longTerms.map(escapeFtsPhrase).join(' AND ');
+      rows = db.prepare(`
+        SELECT n.note_uid, n.source, n.title, n.repo, n.file_path, n.updated_at, n.content
+        FROM notes_fts
+        JOIN notes n ON n.id = notes_fts.rowid
+        WHERE notes_fts MATCH ?
+        ${where.length ? 'AND ' + where.join(' AND ') : ''}
+        ORDER BY bm25(notes_fts) ASC, n.updated_at DESC
+        LIMIT ?
+      `).all(matchExpr, ...params, limit);
+    } else {
+      rows = db.prepare(`
+        SELECT n.note_uid, n.source, n.title, n.repo, n.file_path, n.updated_at, n.content
+        FROM notes n
+        ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+        ORDER BY n.updated_at DESC
+        LIMIT ?
+      `).all(...params, limit);
+    }
+
+    const out = {
+      count: rows.length,
+      notes: rows.map((r) => ({
+        source: r.source,
+        title: r.title,
+        repo: r.repo,
+        file_path: r.file_path,
+        updated_at: r.updated_at,
+        snippet: terms.length ? buildSnippet(r.content, terms, 220) : safeSliceStart(r.content, 320),
+      })),
+    };
+    if (syncRes?.errors > 0 || syncRes?.error) out.sync_warning = syncRes;
+    return out;
+  } finally {
+    db.close();
+  }
+}
+
+function toolNoteRead(args = {}, cfg) {
+  ensureSynced(cfg, false);
+  const filePath = String(args.file_path || '').trim();
+  if (!filePath) throw new Error('file_path is required');
+
+  const db = openReadDb(cfg.dbPath);
+  let meta;
+  try {
+    meta = db.prepare(`
+      SELECT note_uid, source, title, repo, file_path, updated_at
+      FROM notes
+      WHERE lower(file_path) = lower(?)
+      LIMIT 1
+    `).get(filePath);
+  } finally {
+    db.close();
+  }
+  if (!meta) {
+    throw new Error(`Note not found in indexed knowledge base: ${filePath}. Call notes_search first to get an indexed file_path.`);
+  }
+
+  let lst;
+  try { lst = fs.lstatSync(meta.file_path); } catch {
+    throw new Error(`Note file no longer exists on disk: ${meta.file_path}`);
+  }
+  if (lst.isSymbolicLink() || !lst.isFile()) {
+    throw new Error(`Refused to read non-regular file or symlink: ${meta.file_path}`);
+  }
+  if (lst.size > MAX_NOTE_FILE_BYTES) {
+    throw new Error(`Note file exceeds ${MAX_NOTE_FILE_BYTES} bytes safety limit: ${meta.file_path}`);
+  }
+  const realPath = normalizePathKey(fs.realpathSync(meta.file_path));
+  if (!isUnderAllowedNoteRoots(realPath, cfg)) {
+    throw new Error('Access denied: file resolves outside allowed knowledge base roots');
+  }
+
+  // Slice lines BEFORE redacting so line numbers remain faithful and large files only redact the requested window
+  const raw = fs.readFileSync(meta.file_path, 'utf8');
+  const lines = raw.split(/\r?\n/);
+  const totalLines = lines.length;
+  const startLine = toInt(args.start_line, 1, 1, Math.max(1, totalLines));
+  const requestedEnd = toInt(args.end_line, startLine + 199, startLine, Math.max(startLine, totalLines));
+  const endLine = Math.min(totalLines, requestedEnd, startLine + 499);
+  const maxChars = toInt(args.max_chars, 20000, 1000, 40000);
+
+  let content = redactSecrets(lines.slice(startLine - 1, endLine).join('\n'));
+  let truncated = endLine < totalLines;
+  if (content.length > maxChars) {
+    content = safeSliceStart(content, maxChars - 30) + '\n...[truncated]';
+    truncated = true;
+  }
+
+  return {
+    source: meta.source,
+    title: meta.title,
+    repo: meta.repo,
+    file_path: meta.file_path,
+    updated_at: meta.updated_at,
+    total_lines: totalLines,
+    range: { start_line: startLine, end_line: endLine, truncated },
+    content,
+  };
+}
+
+function stripSqlCommentsAndStrings(sql) {
+  let out = '';
+  let i = 0;
+  while (i < sql.length) {
+    const ch = sql[i];
+    const next = sql[i + 1];
+    if (ch === '-' && next === '-') {
+      while (i < sql.length && sql[i] !== '\n') i++;
+      out += ' ';
+    } else if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < sql.length && !(sql[i] === '*' && sql[i + 1] === '/')) i++;
+      i += 2;
+      out += ' ';
+    } else if (ch === '\'' || ch === '"') {
+      const q = ch;
+      i++;
+      while (i < sql.length) {
+        if (sql[i] === q && sql[i + 1] === q) { i += 2; continue; }
+        if (sql[i] === q) { i++; break; }
+        i++;
+      }
+      out += ' \'\' ';
+    } else {
+      out += ch;
+      i++;
+    }
+  }
+  return out.trim();
+}
+
+function validateReadOnlySql(sql) {
+  const sanitized = stripSqlCommentsAndStrings(sql);
+  if (!sanitized) throw new Error('sql is required');
+
+  const noTrailingSemi = sanitized.replace(/;\s*$/, '');
+  if (noTrailingSemi.includes(';')) {
+    throw new Error('Multi-statement SQL is forbidden in read-only sessions_query');
+  }
+
+  const verb = noTrailingSemi.split(/\s+/)[0]?.toUpperCase() || '';
+  if (!['SELECT', 'WITH', 'EXPLAIN', 'PRAGMA'].includes(verb)) {
+    throw new Error(`Read-only queries only (SELECT/WITH/EXPLAIN/PRAGMA). Rejected verb: ${verb}`);
+  }
+
+  if (verb === 'PRAGMA') {
+    if (noTrailingSemi.includes('=')) {
+      throw new Error('Read-only PRAGMA only (assignments rejected)');
+    }
+    const m = noTrailingSemi.match(/^PRAGMA\s+(?:[A-Za-z_][A-Za-z0-9_]*\.)?([A-Za-z_][A-Za-z0-9_]*)\s*(?:\(([^)]*)\))?$/i);
+    if (!m) throw new Error('Invalid PRAGMA syntax');
+    const pragmaName = m[1].toLowerCase();
+    if (!ALLOWED_PRAGMAS.has(pragmaName)) {
+      throw new Error(`PRAGMA "${pragmaName}" is not in the read-only allowlist`);
+    }
+    const infoPragmas = new Set(['table_info', 'index_list', 'index_info', 'foreign_key_list']);
+    if (m[2] !== undefined && !infoPragmas.has(pragmaName)) {
+      throw new Error(`PRAGMA "${pragmaName}(...)" setter form is forbidden`);
+    }
+    return;
+  }
+
+  if (/\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|ATTACH|DETACH|VACUUM|REINDEX|LOAD_EXTENSION|PRAGMA|RANDOMBLOB|ZEROBLOB)\b/i.test(noTrailingSemi)) {
+    throw new Error('Write/DDL/PRAGMA/blob-allocation keywords are forbidden in read-only sessions_query');
+  }
+  if (/\bREPLACE\s+INTO\b/i.test(noTrailingSemi)) {
+    throw new Error('REPLACE INTO is forbidden in read-only sessions_query');
+  }
+}
+
+function toolSessionsQuery(args = {}, cfg) {
+  ensureSynced(cfg, false);
+  const sql = String(args.sql || '').trim();
+  if (!sql) throw new Error('sql is required');
+  validateReadOnlySql(sql);
+
+  const maxRows = toInt(args.max_rows, 50, 1, 200);
+  const db = openReadDb(cfg.dbPath);
+  try {
+    const stmt = db.prepare(sql);
+    const boundedRows = [];
+    let accChars = 0;
+    let hasMore = false;
+    let charTruncated = false;
+
+    for (const row of stmt.iterate()) {
+      if (boundedRows.length >= maxRows) { hasMore = true; break; }
+      const s = JSON.stringify(row);
+      if (accChars + s.length > 24000) {
+        if (boundedRows.length === 0) {
+          // Bound even an oversized single first row by clipping long string fields
+          const clipped = {};
+          for (const [k, v] of Object.entries(row)) {
+            clipped[k] = typeof v === 'string' && v.length > 4000 ? safeSliceStart(v, 4000) + '...[truncated]' : v;
+          }
+          boundedRows.push(clipped);
+        }
+        charTruncated = true;
+        hasMore = true;
+        break;
+      }
+      boundedRows.push(row);
+      accChars += s.length;
+    }
+
+    return {
+      returned_rows: boundedRows.length,
+      has_more: hasMore,
+      truncated: hasMore || charTruncated,
+      rows: boundedRows,
+    };
+  } finally {
+    db.close();
+  }
+}
+
+const TOOLS = [
+  {
+    name: 'memory_status',
+    description: 'Show sync status, database size, and session/event/note counts across all enabled local coding agents and configured Markdown/Obsidian knowledge bases.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        force_sync: { type: 'boolean', description: 'Force an immediate incremental sync before reporting status.' },
+      },
+    },
+  },
+  {
+    name: 'sessions_list',
+    description: 'List recent sessions across local coding agents (Claude Code, Codex, Antigravity, Qoder, DSH, WorkBuddy) with titles, repos, timestamps, turn counts, and previews.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tool: { type: 'string', enum: DEFAULT_TOOLS, description: 'Filter by coding agent.' },
+        repo: { type: 'string', description: 'Filter by repository name substring.' },
+        since: { type: 'string', description: 'ISO timestamp or YYYY-MM-DD lower bound.' },
+        until: { type: 'string', description: 'ISO timestamp or YYYY-MM-DD upper bound (inclusive of the full day).' },
+        keyword: { type: 'string', description: 'Filter titles/previews/cwd by substring.' },
+        limit: { type: 'integer', description: 'Max sessions to return (default 20, max 100).' },
+      },
+    },
+  },
+  {
+    name: 'sessions_search',
+    description: 'Full-text search across immutable raw session event logs of all enabled local coding agents (CJK & Latin supported via SQLite FTS5 trigram + short-term fallback). Returns high-scent snippets with session_uid and seq pointers for follow-up via sessions_read.',
+    inputSchema: {
+      type: 'object',
+      required: ['query'],
+      properties: {
+        query: { type: 'string', description: 'Search keywords (space-separated AND terms, CJK or English).' },
+        tool: { type: 'string', enum: DEFAULT_TOOLS, description: 'Filter by coding agent.' },
+        repo: { type: 'string', description: 'Filter by repo substring.' },
+        since: { type: 'string', description: 'ISO timestamp or YYYY-MM-DD lower bound.' },
+        role: { type: 'string', enum: ['user', 'assistant', 'tool', 'summary'], description: 'Filter by event role.' },
+        limit: { type: 'integer', description: 'Max hits (default 15, max 50).' },
+      },
+    },
+  },
+  {
+    name: 'sessions_read',
+    description: 'Read verbatim turns/events from a specific session by session_uid and seq range (from_seq..to_seq). Use after sessions_search or sessions_list to inspect exact original wording and decisions.',
+    inputSchema: {
+      type: 'object',
+      required: ['session_uid'],
+      properties: {
+        session_uid: { type: 'string', description: 'Exact session_uid returned by sessions_list or sessions_search.' },
+        from_seq: { type: 'integer', description: 'Start event seq (1-based, default 1).' },
+        to_seq: { type: 'integer', description: 'End event seq inclusive (default from_seq + 19, max window 200).' },
+        max_chars: { type: 'integer', description: 'Max total characters to return (default 16000, max 40000).' },
+      },
+    },
+  },
+  {
+    name: 'notes_search',
+    description: 'Search configured Markdown/Obsidian Knowledge Bases (domain concepts, repo wikis, architecture docs, policies, personal notes) and tool memory files. Call proactively when a task involves domain concepts, project architecture/pitfalls, or prior notes.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Optional keywords (space-separated AND terms; omit to list latest notes).' },
+        source: { type: 'string', description: 'Optional source tag filter configured in config.json (e.g. kb-distilled, kb-repo-wiki, qoder-memory).' },
+        repo: { type: 'string', description: 'Filter by repo substring.' },
+        limit: { type: 'integer', description: 'Max notes (default 15, max 50).' },
+      },
+    },
+  },
+  {
+    name: 'note_read',
+    description: 'Read verbatim lines of an indexed Markdown note from configured Knowledge Bases or tool memories by file_path (returned by notes_search). Enforces symlink and root-directory sandboxing.',
+    inputSchema: {
+      type: 'object',
+      required: ['file_path'],
+      properties: {
+        file_path: { type: 'string', description: 'Exact file_path returned by notes_search.' },
+        start_line: { type: 'integer', description: '1-based start line (default 1).' },
+        end_line: { type: 'integer', description: '1-based end line inclusive (default start_line + 199, max window 500).' },
+        max_chars: { type: 'integer', description: 'Max characters to return (default 20000, max 40000).' },
+      },
+    },
+  },
+  {
+    name: 'sessions_query',
+    description: 'Execute a bounded read-only SQL query against the local SQLite database. Streams at most max_rows (<=200) without full-table materialization. Tables: sessions, events, events_fts, notes, notes_fts.',
+    inputSchema: {
+      type: 'object',
+      required: ['sql'],
+      properties: {
+        sql: { type: 'string', description: 'Read-only SQL (SELECT / WITH / EXPLAIN / allowlisted read-only PRAGMA).' },
+        max_rows: { type: 'integer', description: 'Max rows to return (default 50, max 200).' },
+      },
+    },
+  },
+];
+
+const HANDLERS = {
+  memory_status: toolMemoryStatus,
+  sessions_list: toolSessionsList,
+  sessions_search: toolSessionsSearch,
+  sessions_read: toolSessionsRead,
+  notes_search: toolNotesSearch,
+  note_read: toolNoteRead,
+  sessions_query: toolSessionsQuery,
+};
+
+function send(msg) {
+  process.stdout.write(JSON.stringify(msg) + '\n');
+}
+
+export function startMcpServer(explicitConfigPath = '') {
+  const cfg = loadConfig(explicitConfigPath);
+
+  function handleRequest(req) {
+    if (!req || typeof req !== 'object' || Array.isArray(req)) {
+      send({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } });
+      return;
+    }
+
+    const { id, method, params } = req;
+    if (id === undefined || id === null) return;
+    if (req.jsonrpc !== '2.0' || typeof method !== 'string') {
+      send({ jsonrpc: '2.0', id, error: { code: -32600, message: 'Invalid Request' } });
+      return;
+    }
+
+    try {
+      if (method === 'initialize') {
+        const clientVer = typeof params?.protocolVersion === 'string' ? params.protocolVersion : '';
+        const negotiated = SUPPORTED_PROTOCOLS.includes(clientVer) ? clientVer : SUPPORTED_PROTOCOLS[1];
+        send({
+          jsonrpc: '2.0',
+          id,
+          result: { protocolVersion: negotiated, capabilities: { tools: {} }, serverInfo: SERVER_INFO },
+        });
+        return;
+      }
+
+      if (method === 'ping') {
+        send({ jsonrpc: '2.0', id, result: {} });
+        return;
+      }
+
+      if (method === 'tools/list') {
+        send({ jsonrpc: '2.0', id, result: { tools: TOOLS } });
+        return;
+      }
+
+      if (method === 'tools/call') {
+        const name = params?.name;
+        const args = params?.arguments === undefined ? {} : params.arguments;
+        if (typeof name !== 'string' || typeof args !== 'object' || args === null || Array.isArray(args)) {
+          send({ jsonrpc: '2.0', id, error: { code: -32602, message: 'Invalid params: name and object arguments required' } });
+          return;
+        }
+        const fn = HANDLERS[name];
+        if (!fn) {
+          send({ jsonrpc: '2.0', id, error: { code: -32602, message: `Unknown tool: ${name}` } });
+          return;
+        }
+        try {
+          const result = fn(args, cfg);
+          send({
+            jsonrpc: '2.0',
+            id,
+            result: { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: false },
+          });
+        } catch (toolErr) {
+          send({
+            jsonrpc: '2.0',
+            id,
+            result: { content: [{ type: 'text', text: `Error: ${toolErr.message}` }], isError: true },
+          });
+        }
+        return;
+      }
+
+      send({ jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${method}` } });
+    } catch (err) {
+      send({ jsonrpc: '2.0', id, error: { code: -32603, message: err.message || 'Internal error' } });
+    }
+  }
+
+  const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+  rl.on('line', (line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let req;
+    try { req = JSON.parse(trimmed); } catch {
+      send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
+      return;
+    }
+    handleRequest(req);
+  });
+
+  rl.on('close', () => {
+    process.exitCode = 0;
+  });
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
+  startMcpServer();
+}

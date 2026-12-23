@@ -1,0 +1,321 @@
+// 100% isolated, deterministic test suite for local-memory-mcp.
+// Generates synthetic fixtures for all 6 supported agents + a mock Obsidian KB in os.tmpdir().
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
+import readline from 'node:readline';
+
+import { redactSecrets, cleanInjectedNoise, toIsoTime, inferRepo, safeSliceStart, extractFileMentions } from '../src/redact.mjs';
+import { decodeMultiFrameZstd, syncAll } from '../src/ingest.mjs';
+import { loadConfig } from '../src/config.mjs';
+import { openWriteDb } from '../src/schema.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const cliPath = path.resolve(__dirname, '..', 'bin', 'cli.mjs');
+
+// ================= 1. UNIT TESTS =================
+console.log('--- 1. Unit tests ---');
+
+assert.match(redactSecrets('密码：SuperSecret123'), /\[REDACTED\]/);
+assert.match(redactSecrets('密钥＝MyKey987654321'), /\[REDACTED\]/);
+assert.match(redactSecrets('postgres://admin:P@ssw0rd99@127.0.0.1:5432/db'), /postgres:\/\/admin:\[REDACTED\]@127\.0\.0\.1/);
+assert.match(redactSecrets('eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c'), /\[REDACTED_JWT\]/);
+assert.match(redactSecrets('-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA...\n-----END RSA PRIVATE KEY-----'), /\[REDACTED_PRIVATE_KEY\]/);
+// Worst-case O(n) check: 2000x unclosed full BEGIN PRIVATE KEY headers must finish in <200ms
+const tRe = Date.now();
+redactSecrets(('-----BEGIN PRIVATE KEY-----' + 'A'.repeat(200)).repeat(2000));
+assert.ok(Date.now() - tRe < 200, 'Private key scanner must remain linear O(n)');
+
+assert.equal(cleanInjectedNoise('<USER_REQUEST>hello</USER_REQUEST>'), 'hello');
+assert.equal(cleanInjectedNoise('before <USER_REQUEST>mid</USER_REQUEST> after'), 'before mid after');
+assert.equal(safeSliceStart('a🚀b', 2), 'a');
+
+// URL schemes must not falsely match as Windows drive paths
+assert.deepEqual(extractFileMentions('see https://github.com/org/repo/pull/1'), []);
+assert.ok(extractFileMentions('edited src/mcp-server.mjs').includes('src/mcp-server.mjs'));
+
+assert.equal(toIsoTime(1700000000), '2023-11-14T22:13:20.000Z');
+assert.equal(toIsoTime(1700000000000), '2023-11-14T22:13:20.000Z');
+assert.equal(toIsoTime(1700000000000000), '2023-11-14T22:13:20.000Z');
+assert.equal(toIsoTime(1700000000000000000), '2023-11-14T22:13:20.000Z');
+assert.equal(toIsoTime('not-a-date'), '');
+
+const repoOpts = { knownRepos: ['payments-api', 'web-console'], repoAliases: { 'pay-wiki': 'payments-api' } };
+assert.equal(inferRepo('/vault/05_Projects/pay-wiki', '', repoOpts), 'payments-api');
+assert.notEqual(inferRepo('/vault/02_Distilled/concepts/retry-policy.md', '', repoOpts), 'retry-policy.md');
+
+const f1 = zlib.zstdCompressSync(Buffer.from('{"type":"session","id":"dsh-s1","cwd":"/work/payments-api","createdAt":1760000000000}\n'));
+const f2 = zlib.zstdCompressSync(Buffer.from('{"type":"user/message","time":1760000001000,"data":{"content":[{"type":"text","text":"排查分布式事务幂等键冲突"}]}}\n'));
+const f3 = zlib.zstdCompressSync(Buffer.from('{"type":"assistant/message","time":1760000002000,"data":{"message":{"content":[{"type":"text","text":"已定位到 payments-api 的幂等键冲突"}]}}}\n'));
+const multiZstd = Buffer.concat([f1, f2, f3]);
+const dec = decodeMultiFrameZstd(multiZstd);
+assert.equal(dec.okFrames, 3);
+assert.equal(dec.failedFrames, 0);
+assert.throws(() => decodeMultiFrameZstd(Buffer.from('plain text')));
+
+console.log('Unit tests OK!');
+
+// ================= 2. SYNTHETIC 6-AGENT + OBSIDIAN FIXTURES =================
+console.log('--- 2. Creating isolated 6-agent + KB fixtures ---');
+
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'local-memory-test-'));
+const writeFile = (rel, content) => {
+  const p = path.join(tmpRoot, rel);
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, content);
+  return p;
+};
+
+try {
+  // 1) Claude Code
+  writeFile('claude/proj-a/cc-sess-1.jsonl', [
+    JSON.stringify({ type: 'user', timestamp: '2026-12-20T08:00:00Z', cwd: '/work/payments-api', message: { role: 'user', content: 'Implement circuit breaker in payments-api' } }),
+    JSON.stringify({ type: 'assistant', timestamp: '2026-12-20T08:01:00Z', cwd: '/work/payments-api', message: { role: 'assistant', content: [{ type: 'text', text: 'Added circuit breaker middleware with fallback.' }] } }),
+  ].join('\n'));
+
+  // 2) Codex CLI
+  writeFile('codex/2026/12/20/rollout-cx-1.jsonl', [
+    JSON.stringify({ type: 'session_meta', timestamp: '2026-12-20T09:00:00Z', payload: { cwd: '/work/web-console' } }),
+    JSON.stringify({ type: 'response_item', timestamp: '2026-12-20T09:00:05Z', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '优化前端表格虚拟滚动性能' }] } }),
+    JSON.stringify({ type: 'response_item', timestamp: '2026-12-20T09:01:00Z', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '已完成 web-console 虚拟滚动重构。' }] } }),
+  ].join('\n'));
+
+  // 3) Antigravity
+  writeFile('antigravity/ag-conv-1/.system_generated/logs/transcript.jsonl', [
+    JSON.stringify({ type: 'USER_INPUT', created_at: '2026-12-21T01:00:00Z', content: '<USER_REQUEST>帮我设计异步通知网关限流方案</USER_REQUEST>' }),
+    JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: '2026-12-21T01:01:00Z', content: '建议在 payments-api 接入令牌桶限流。', tool_calls: [] }),
+  ].join('\n'));
+
+  // 4) Qoder (plus removable session to test deletion reclamation)
+  writeFile('qoder/proj-b/q-sess-1.jsonl', [
+    JSON.stringify({ type: 'user', timestamp: '2026-12-21T02:00:00Z', cwd: '/work/payments-api', message: { role: 'user', content: '检查风控规则的灰度发布策略' } }),
+    JSON.stringify({ type: 'assistant', timestamp: '2026-12-21T02:02:00Z', cwd: '/work/payments-api', message: { role: 'assistant', content: [{ type: 'text', text: '已确认风控灰度配置正常。' }] } }),
+  ].join('\n'));
+  const removableSession = writeFile('qoder/proj-b/q-temp-del.jsonl', [
+    JSON.stringify({ type: 'user', timestamp: '2026-12-21T02:10:00Z', cwd: '/work/payments-api', message: { role: 'user', content: '临时会话待删除标记_UNIQUE_DEL' } }),
+  ].join('\n'));
+
+  // 5) DSH (multi-frame zstd)
+  writeFile('dsh/ws-1/dsh-s1/session.v4.jsonl.zstd', multiZstd);
+
+  // 6) WorkBuddy
+  writeFile('workbuddy/proj-c/wb-sess-1.jsonl', [
+    JSON.stringify({ type: 'ai-title', timestamp: 1766280000000, aiTitle: '核对对账单差异', cwd: '/work/payments-api' }),
+    JSON.stringify({ type: 'message', role: 'user', timestamp: 1766280001000, cwd: '/work/payments-api', content: [{ type: 'input_text', text: '查一下对账单异步补偿队列' }] }),
+    JSON.stringify({ type: 'message', role: 'assistant', timestamp: 1766280002000, cwd: '/work/payments-api', content: [{ type: 'output_text', text: '补偿队列每 5 分钟重试一次。' }] }),
+  ].join('\n'));
+
+  // 7) Synthetic Obsidian Knowledge Base
+  const kbDistilled = writeFile('vault/02_Distilled/idempotency.md', '# 幂等性设计规范\n\n所有写接口必须携带幂等键并落地唯一索引。\n密码：NeverLeakMe123\n');
+  writeFile('vault/05_Projects/pay-wiki/pitfalls.md', '# Payments API 避坑指南\n\n超时重试必须区分可重试错误码。\n');
+  writeFile('vault/00_Templates/note-template.md', '# Template should be skipped\n');
+  const removableNote = writeFile('vault/02_Distilled/temp-note.md', '# 临时笔记\n待删内容。\n');
+
+  const dbPath = path.join(tmpRoot, 'data', 'test-memory.db');
+  const cfgPath = writeFile('config.json', JSON.stringify({
+    dbPath,
+    syncTtlMs: 60000,
+    enabledTools: ['claude-code', 'codex', 'antigravity', 'qoder', 'dsh', 'workbuddy'],
+    toolPaths: {
+      'claude-code': { sessionsDir: path.join(tmpRoot, 'claude'), noteDirs: [], noteFiles: [] },
+      codex: { sessionsDir: path.join(tmpRoot, 'codex'), noteDirs: [], noteFiles: [] },
+      antigravity: { sessionsDir: path.join(tmpRoot, 'antigravity'), noteDirs: [], noteFiles: [] },
+      qoder: { sessionsDirs: [path.join(tmpRoot, 'qoder')], noteDirs: [], noteFiles: [] },
+      dsh: { sessionsDir: path.join(tmpRoot, 'dsh'), noteDirs: [], noteFiles: [] },
+      workbuddy: { sessionsDir: path.join(tmpRoot, 'workbuddy'), noteDirs: [], noteFiles: [] },
+    },
+    knownRepos: ['payments-api', 'web-console'],
+    repoAliases: { 'pay-wiki': 'payments-api' },
+    knowledgeBases: [
+      {
+        path: path.join(tmpRoot, 'vault'),
+        defaultSource: 'kb-index',
+        skipDirs: ['.git', '.obsidian'],
+        skipFilenameContains: ['template'],
+        rules: [
+          { prefix: '02_Distilled/', source: 'kb-distilled' },
+          { prefix: '05_Projects/', source: 'kb-repo-wiki' },
+        ],
+      },
+    ],
+  }, null, 2));
+
+  // Verify initial full sync + deletion reclamation
+  const cfg = loadConfig(cfgPath);
+  const s1 = syncAll({ config: cfg, full: true });
+  assert.equal(s1.errors, 0);
+  assert.equal(s1.updatedSessions, 7);
+  assert.equal(s1.updatedNotes, 3); // template skipped!
+
+  fs.unlinkSync(removableSession);
+  fs.unlinkSync(removableNote);
+  // Test session file move/rename across project dirs: moved session must NOT be deleted in the same sync pass (I3)
+  const movedFrom = path.join(tmpRoot, 'claude', 'proj-a', 'cc-sess-1.jsonl');
+  const movedTo = path.join(tmpRoot, 'claude', 'proj-renamed', 'cc-sess-1.jsonl');
+  fs.mkdirSync(path.dirname(movedTo), { recursive: true });
+  fs.renameSync(movedFrom, movedTo);
+
+  const s2 = syncAll({ config: cfg, full: false });
+  assert.equal(s2.deletedSessions, 1, 'Deleted session file must be reclaimed (and moved session preserved)');
+  assert.equal(s2.deletedNotes, 1, 'Deleted note file must be reclaimed');
+
+  // Inject an out-of-root rogue note record directly into DB to verify note_read root-sandbox enforcement (M19)
+  const rogueDb = openWriteDb(dbPath);
+  try {
+    rogueDb.prepare(`
+      INSERT INTO notes (note_uid, source, title, repo, file_path, updated_at, file_mtime_ms, file_size, content)
+      VALUES ('rogue:cfg', 'kb-index', 'rogue', '', ?, '2026-12-21T00:00:00Z', 1, 10, 'rogue')
+    `).run(cfgPath);
+  } finally {
+    rogueDb.close();
+  }
+
+  // ================= 3. MCP STDIO PROTOCOL & SECURITY TESTS =================
+  console.log('--- 3. MCP stdio protocol & security tests ---');
+
+  const child = spawn(process.execPath, ['--no-warnings', cliPath, 'serve'], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, LOCAL_MEMORY_CONFIG: cfgPath },
+  });
+
+  let stderrBuf = '';
+  child.stderr.on('data', (d) => { stderrBuf += d.toString(); });
+
+  const rl = readline.createInterface({ input: child.stdout });
+  const pending = new Map();
+  rl.on('line', (line) => {
+    let msg;
+    try { msg = JSON.parse(line); } catch {
+      throw new Error(`Invalid JSON on stdout: ${line}`);
+    }
+    const key = msg.id === null ? '__null__' : msg.id;
+    const p = pending.get(key);
+    if (p) { pending.delete(key); p.resolve(msg); }
+  });
+
+  let nextId = 1;
+  const rpc = (method, params = {}) => {
+    const id = nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { pending.delete(id); reject(new Error(`Timeout: ${method}`)); }, 15000);
+      pending.set(id, { resolve: (v) => { clearTimeout(timer); resolve(v); } });
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    });
+  };
+  const sendRawNull = (raw) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { pending.delete('__null__'); reject(new Error(`Timeout raw: ${raw}`)); }, 10000);
+    pending.set('__null__', { resolve: (v) => { clearTimeout(timer); resolve(v); } });
+    child.stdin.write(raw + '\n');
+  });
+  const parseTool = (resp) => {
+    assert.ok(resp.result, `Expected result, got ${JSON.stringify(resp)}`);
+    const text = resp.result.content[0].text;
+    return { isError: resp.result.isError, raw: text, data: resp.result.isError ? null : JSON.parse(text) };
+  };
+
+  try {
+    // Malformed JSON -> -32700; batch array -> -32600
+    assert.equal((await sendRawNull('{broken')).error.code, -32700);
+    assert.equal((await sendRawNull('[{"jsonrpc":"2.0","id":1,"method":"ping"}]')).error.code, -32600);
+
+    // Protocol version negotiation
+    const initBad = await rpc('initialize', { protocolVersion: '9999-99-99', capabilities: {} });
+    assert.notEqual(initBad.result.protocolVersion, '9999-99-99');
+    const initOk = await rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {} });
+    assert.equal(initOk.result.protocolVersion, '2025-03-26');
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+
+    assert.equal((await rpc('tools/call', { name: 'no_such_tool', arguments: {} })).error.code, -32602);
+    assert.equal((await rpc('no/such/method', {})).error.code, -32601);
+
+    // Status: all 6 agents present!
+    const status = parseTool(await rpc('tools/call', { name: 'memory_status', arguments: {} }));
+    assert.equal(status.isError, false);
+    const tools = status.data.sessions_by_tool.map((r) => r.tool).sort();
+    assert.deepEqual(tools, ['antigravity', 'claude-code', 'codex', 'dsh', 'qoder', 'workbuddy']);
+
+    // Deleted session must not appear
+    const delSearch = parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: 'UNIQUE_DEL' } }));
+    assert.equal(delSearch.data.count, 0);
+
+    // CJK >=3 char (FTS5 trigram) across DSH zstd
+    const dshHit = parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: '分布式事务' } }));
+    assert.equal(dshHit.data.mode, 'fts5-trigram');
+    assert.equal(dshHit.data.count, 1);
+    assert.equal(dshHit.data.hits[0].tool, 'dsh');
+
+    // CJK <3 char fallback (风控 matches both user and assistant turns in Qoder fixture)
+    const shortHit = parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: '风控' } }));
+    assert.equal(shortHit.data.mode, 'short-term-scan');
+    assert.equal(shortHit.data.count, 2);
+    assert.ok(shortHit.data.hits.every((h) => h.tool === 'qoder'));
+
+    // Hyphenated repo search across Claude Code & Antigravity
+    const repoHit = parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: 'payments-api' } }));
+    assert.ok(repoHit.data.count >= 2);
+
+    // NaN / invalid enum hardening
+    const nanList = parseTool(await rpc('tools/call', { name: 'sessions_list', arguments: { limit: 'abc', until: '2026-12-22' } }));
+    assert.equal(nanList.isError, false);
+    assert.ok(nanList.data.count > 0 && nanList.data.count <= 20);
+    assert.equal(parseTool(await rpc('tools/call', { name: 'sessions_list', arguments: { tool: 'unknown-tool' } })).isError, true);
+
+    // sessions_read window bounding
+    const rd = parseTool(await rpc('tools/call', { name: 'sessions_read', arguments: { session_uid: 'codex:rollout-cx-1', from_seq: 'bad', to_seq: 999999, max_chars: 'bad' } }));
+    assert.equal(rd.isError, false);
+    assert.ok(rd.data.window.to_seq <= 200);
+    assert.ok(rd.data.events.some((e) => e.content.includes('虚拟滚动')));
+
+    // Obsidian KB search + repo alias + secret redaction on note_read + real root-sandbox rejection
+    const wikiHit = parseTool(await rpc('tools/call', { name: 'notes_search', arguments: { query: '避坑', source: 'kb-repo-wiki', repo: 'payments-api' } }));
+    assert.equal(wikiHit.data.count, 1);
+
+    const noteRead = parseTool(await rpc('tools/call', { name: 'note_read', arguments: { file_path: kbDistilled, start_line: 'bad', end_line: 20 } }));
+    assert.equal(noteRead.isError, false);
+    assert.ok(!noteRead.data.content.includes('NeverLeakMe123'), 'Secrets must be redacted in note_read');
+    const rogueRead = parseTool(await rpc('tools/call', { name: 'note_read', arguments: { file_path: cfgPath } }));
+    assert.equal(rogueRead.isError, true);
+    assert.match(rogueRead.raw, /Access denied/i, 'DB-injected out-of-root file must be blocked by realpath sandbox');
+
+    // sessions_query positive (replace + streaming has_more + PRAGMA) & 10 negative bypasses
+    const qPos = parseTool(await rpc('tools/call', {
+      name: 'sessions_query',
+      arguments: { sql: "SELECT replace(tool, '-', '_') AS t FROM sessions WHERE title LIKE '%update%' OR 1=1", max_rows: 2 },
+    }));
+    assert.equal(qPos.isError, false, qPos.raw);
+    assert.equal(qPos.data.returned_rows, 2);
+    assert.equal(qPos.data.has_more, true);
+
+    assert.equal(parseTool(await rpc('tools/call', { name: 'sessions_query', arguments: { sql: 'PRAGMA table_info(sessions)' } })).isError, false);
+
+    const forbidden = [
+      'DROP TABLE sessions',
+      'SELECT 1; DROP TABLE sessions',
+      '/* c */ DELETE FROM events',
+      'WITH x AS (SELECT 1) DELETE FROM events',
+      'PRAGMA query_only = 0',
+      'PRAGMA query_only(0)',
+      'PRAGMA journal_mode(wal)',
+      "SELECT load_extension('evil.dll')",
+      "ATTACH DATABASE 'x.db' AS x",
+      "REPLACE INTO meta VALUES ('a','b')",
+      'SELECT randomblob(100000000)',
+      'SELECT zeroblob(100000000)',
+    ];
+    for (const badSql of forbidden) {
+      assert.equal(parseTool(await rpc('tools/call', { name: 'sessions_query', arguments: { sql: badSql } })).isError, true, `Must reject: ${badSql}`);
+    }
+
+    assert.equal(stderrBuf.trim(), '', `Expected clean stderr, got: ${stderrBuf}`);
+    console.log('\nALL ISOLATED 6-AGENT, KB, PROTOCOL & SECURITY TESTS PASSED!');
+  } finally {
+    child.stdin.end();
+    child.kill();
+  }
+} finally {
+  fs.rmSync(tmpRoot, { recursive: true, force: true });
+}

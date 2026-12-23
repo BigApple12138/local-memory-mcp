@@ -1,0 +1,51 @@
+{
+  "dbPath": "~/.local-memory/memory.db",
+  "syncTtlMs": 20000,
+  "enabledTools": [
+    "claude-code",
+    "codex",
+    "antigravity",
+    "qoder",
+    "dsh",
+    "workbuddy"
+  ],
+  "toolPaths": {
+    "claude-code": { "sessionsDir": "~/.claude/projects" },
+    "qoder": { "sessionsDirs": ["~/.qoder-cn/projects", "~/.qoder/projects"] }
+  },
+  "knownRepos": [
+    "my-backend-service",
+    "my-frontend-app"
+  ],
+  "repoAliases": {
+    "backend-wiki": "my-backend-service"
+  },
+  "workspaceRoots": [
+    "~/workspace"
+  ],
+  "knowledgeBases": [
+    {
+      "path": "~/Documents/ObsidianVault",
+      "defaultSource": "kb-note",
+      "maxChars": 80000,
+      "skipDirs": [
+        ".git",
+        ".obsidian",
+        ".trash",
+        "node_modules",
+        "__pycache__"
+      ],
+      "skipFilenameContains": [
+        "template"
+      ],
+      "rules": [
+        { "prefix": "02_Distilled/", "source": "kb-distilled" },
+        { "prefix": "05_Projects/", "source": "kb-repo-wiki" },
+        { "prefix": "03_Output/", "source": "kb-output" },
+        { "prefix": "01_Inbox/", "source": "kb-inbox" }
+      ]
+    }
+  ],
+  "extraNoteDirs": [],
+  "extraNoteFiles": []
+}

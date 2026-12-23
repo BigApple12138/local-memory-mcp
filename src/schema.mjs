@@ -1,0 +1,168 @@
+// SQLite WAL + FTS5 (trigram) schema and connection helpers using Node 22 built-in node:sqlite.
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { loadConfig } from './config.mjs';
+
+export const SCHEMA_VERSION = 2;
+
+export function getDefaultDbPath() {
+  return loadConfig().dbPath;
+}
+
+export function ensureDbDir(dbPath) {
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+}
+
+export function openWriteDb(dbPath = getDefaultDbPath()) {
+  ensureDbDir(dbPath);
+  const db = new DatabaseSync(dbPath);
+  // Set busy_timeout FIRST so journal_mode / DDL never throw immediate SQLITE_BUSY under concurrency
+  db.exec(`PRAGMA busy_timeout = 8000;`);
+  const mode = db.prepare(`PRAGMA journal_mode;`).get()?.journal_mode;
+  if (String(mode || '').toLowerCase() !== 'wal') {
+    db.exec(`PRAGMA journal_mode = WAL;`);
+  }
+  db.exec(`
+    PRAGMA synchronous = NORMAL;
+    PRAGMA temp_store = MEMORY;
+    PRAGMA foreign_keys = ON;
+  `);
+
+  const ver = Number(db.prepare(`PRAGMA user_version;`).get()?.user_version || 0);
+  if (ver < SCHEMA_VERSION) {
+    initSchema(db);
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
+  }
+  return db;
+}
+
+export function openReadDb(dbPath = getDefaultDbPath()) {
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  db.exec(`
+    PRAGMA busy_timeout = 5000;
+    PRAGMA query_only = ON;
+    PRAGMA temp_store = MEMORY;
+  `);
+  return db;
+}
+
+export function initSchema(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sessions (
+      session_uid   TEXT PRIMARY KEY,
+      tool          TEXT NOT NULL,
+      raw_id        TEXT NOT NULL,
+      repo          TEXT DEFAULT '',
+      cwd           TEXT DEFAULT '',
+      title         TEXT DEFAULT '',
+      preview       TEXT DEFAULT '',
+      started_at    TEXT DEFAULT '',
+      updated_at    TEXT DEFAULT '',
+      turn_count    INTEGER DEFAULT 0,
+      event_count   INTEGER DEFAULT 0,
+      source_path   TEXT NOT NULL,
+      source_key    TEXT DEFAULT '',
+      file_mtime_ms INTEGER DEFAULT 0,
+      file_size     INTEGER DEFAULT 0
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_sessions_tool_updated ON sessions(tool, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_sessions_repo_updated ON sessions(repo, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS events (
+      id            INTEGER PRIMARY KEY,
+      session_uid   TEXT NOT NULL REFERENCES sessions(session_uid) ON DELETE CASCADE,
+      seq           INTEGER NOT NULL,
+      role          TEXT NOT NULL,
+      event_type    TEXT DEFAULT '',
+      created_at    TEXT DEFAULT '',
+      content       TEXT NOT NULL,
+      tool_names    TEXT DEFAULT '',
+      files_touched TEXT DEFAULT '',
+      UNIQUE(session_uid, seq)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_events_session_seq ON events(session_uid, seq);
+    CREATE INDEX IF NOT EXISTS idx_events_created ON events(created_at DESC);
+
+    CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(
+      content,
+      files_touched,
+      tool_names,
+      content='events',
+      content_rowid='id',
+      tokenize='trigram'
+    );
+
+    CREATE TRIGGER IF NOT EXISTS events_ai AFTER INSERT ON events BEGIN
+      INSERT INTO events_fts(rowid, content, files_touched, tool_names)
+      VALUES (new.id, new.content, new.files_touched, new.tool_names);
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS events_ad AFTER DELETE ON events BEGIN
+      INSERT INTO events_fts(events_fts, rowid, content, files_touched, tool_names)
+      VALUES ('delete', old.id, old.content, old.files_touched, old.tool_names);
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS events_au AFTER UPDATE ON events BEGIN
+      INSERT INTO events_fts(events_fts, rowid, content, files_touched, tool_names)
+      VALUES ('delete', old.id, old.content, old.files_touched, old.tool_names);
+      INSERT INTO events_fts(rowid, content, files_touched, tool_names)
+      VALUES (new.id, new.content, new.files_touched, new.tool_names);
+    END;
+
+    CREATE TABLE IF NOT EXISTS notes (
+      id            INTEGER PRIMARY KEY,
+      note_uid      TEXT UNIQUE NOT NULL,
+      source        TEXT NOT NULL,
+      title         TEXT DEFAULT '',
+      repo          TEXT DEFAULT '',
+      file_path     TEXT NOT NULL,
+      updated_at    TEXT DEFAULT '',
+      file_mtime_ms INTEGER DEFAULT 0,
+      file_size     INTEGER DEFAULT 0,
+      content       TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_notes_source_updated ON notes(source, updated_at DESC);
+
+    CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
+      title,
+      content,
+      file_path,
+      content='notes',
+      content_rowid='id',
+      tokenize='trigram'
+    );
+
+    CREATE TRIGGER IF NOT EXISTS notes_ai AFTER INSERT ON notes BEGIN
+      INSERT INTO notes_fts(rowid, title, content, file_path)
+      VALUES (new.id, new.title, new.content, new.file_path);
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS notes_ad AFTER DELETE ON notes BEGIN
+      INSERT INTO notes_fts(notes_fts, rowid, title, content, file_path)
+      VALUES ('delete', old.id, old.title, old.content, old.file_path);
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS notes_au AFTER UPDATE ON notes BEGIN
+      INSERT INTO notes_fts(notes_fts, rowid, title, content, file_path)
+      VALUES ('delete', old.id, old.title, old.content, old.file_path);
+      INSERT INTO notes_fts(rowid, title, content, file_path)
+      VALUES (new.id, new.title, new.content, new.file_path);
+    END;
+
+    CREATE TABLE IF NOT EXISTS meta (
+      key   TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+  `);
+
+  const cols = new Set(db.prepare(`PRAGMA table_info(sessions);`).all().map((c) => c.name));
+  if (!cols.has('source_key')) {
+    db.exec(`ALTER TABLE sessions ADD COLUMN source_key TEXT DEFAULT '';`);
+  }
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_sessions_source_key ON sessions(source_key);`);
+}
