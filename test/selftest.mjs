@@ -25,10 +25,11 @@ assert.match(redactSecrets('密钥＝MyKey987654321'), /\[REDACTED\]/);
 assert.match(redactSecrets('postgres://admin:P@ssw0rd99@127.0.0.1:5432/db'), /postgres:\/\/admin:\[REDACTED\]@127\.0\.0\.1/);
 assert.match(redactSecrets('eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c'), /\[REDACTED_JWT\]/);
 assert.match(redactSecrets('-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA...\n-----END RSA PRIVATE KEY-----'), /\[REDACTED_PRIVATE_KEY\]/);
-// Worst-case O(n) check: 2000x unclosed full BEGIN PRIVATE KEY headers must finish in <200ms
+// Worst-case O(n) checks: 2000x unclosed BEGIN PRIVATE KEY (both without END and with 1 trailing END) must finish in <200ms
 const tRe = Date.now();
 redactSecrets(('-----BEGIN PRIVATE KEY-----' + 'A'.repeat(200)).repeat(2000));
-assert.ok(Date.now() - tRe < 200, 'Private key scanner must remain linear O(n)');
+redactSecrets(('-----BEGIN PRIVATE KEY-----' + 'A'.repeat(200)).repeat(2000) + '-----END PRIVATE KEY-----');
+assert.ok(Date.now() - tRe < 200, 'Private key scanner must remain strictly single-pass O(n)');
 
 assert.equal(cleanInjectedNoise('<USER_REQUEST>hello</USER_REQUEST>'), 'hello');
 assert.equal(cleanInjectedNoise('before <USER_REQUEST>mid</USER_REQUEST> after'), 'before mid after');

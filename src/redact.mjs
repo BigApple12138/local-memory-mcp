@@ -10,11 +10,12 @@ const JWT_RE = /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10
 const URL_CRED_RE = /\b([a-z][a-z0-9+.-]{1,12}:\/\/[^/\s:@]{1,64}:)([^/\s]{4,128})(@[A-Za-z0-9._-]+)/gi;
 const KV_SECRET_RE = /((?:api[_-]?key|access[_-]?token|auth[_-]?token|secret[_-]?key|password|passwd|private[_-]?token|密码|密钥|口令|令牌)\s*[:=：＝]\s*["']?)([^\s"',;}{，。；]{6,})/gi;
 
-// Strict O(n) linear scanner for PEM private key blocks (zero regex backtracking / ReDoS impossible).
+// Strict single-pass O(n) linear scanner for PEM private key blocks (zero regex backtracking / ReDoS impossible).
 function redactPrivateKeysLinear(text) {
-  if (!text.includes('-----BEGIN')) return text;
+  if (!text.includes('-----BEGIN') || !text.includes('-----END')) return text;
   let out = '';
   let cursor = 0;
+  let nextEnd = -2; // cached position of next '-----END' >= bodyStart
   const maxBody = 65536;
   while (cursor < text.length) {
     const start = text.indexOf('-----BEGIN', cursor);
@@ -29,15 +30,23 @@ function redactPrivateKeysLinear(text) {
       continue;
     }
     const bodyStart = headerEnd + 'PRIVATE KEY-----'.length;
-    const searchLimit = Math.min(text.length, bodyStart + maxBody);
-    const endMarker = text.indexOf('-----END', bodyStart);
-    if (endMarker === -1 || endMarker > searchLimit) {
+    if (nextEnd < bodyStart && nextEnd !== -1) {
+      nextEnd = text.indexOf('-----END', bodyStart);
+    }
+    if (nextEnd === -1) {
+      // No more END markers anywhere in the remainder of text
+      out += text.slice(cursor);
+      break;
+    }
+    if (nextEnd > bodyStart + maxBody) {
       out += text.slice(cursor, bodyStart);
       cursor = bodyStart;
       continue;
     }
-    const endTail = text.indexOf('PRIVATE KEY-----', endMarker + 8);
-    if (endTail === -1 || endTail - (endMarker + 8) > 28) {
+    const endTail = text.indexOf('PRIVATE KEY-----', nextEnd + 8);
+    if (endTail === -1 || endTail - (nextEnd + 8) > 28) {
+      // Advance nextEnd past this non-private-key END marker
+      nextEnd = text.indexOf('-----END', nextEnd + 8);
       out += text.slice(cursor, bodyStart);
       cursor = bodyStart;
       continue;
