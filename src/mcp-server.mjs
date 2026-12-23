@@ -26,6 +26,13 @@ function hasCaseDistinction(str) {
   return str.toLowerCase() !== str.toUpperCase();
 }
 
+// SQLite's built-in lower() only folds ASCII A-Z; non-ASCII cased scripts (e.g. Cyrillic, Greek, Latin accents)
+// must be case-folded in JavaScript so queries like "Ж" match "ж" consistently across all search modes.
+function hasNonAsciiCase(str) {
+  const nonAscii = str.replace(/[\x00-\x7f]+/g, '');
+  return nonAscii.toLowerCase() !== nonAscii.toUpperCase();
+}
+
 function toInt(val, def, min, max) {
   if (val === undefined || val === null || val === '') return def;
   const n = Number(val);
@@ -260,16 +267,20 @@ function toolSessionsSearch(args = {}, cfg) {
     if (longTerms.length > 0) {
       const where = [...baseWhere];
       const params = [...baseParams];
+      const jsShortTerms = [];
       for (const st of shortTerms) {
-        if (hasCaseDistinction(st)) {
+        if (hasNonAsciiCase(st)) {
+          jsShortTerms.push(st.toLowerCase());
+        } else if (hasCaseDistinction(st)) {
           where.push('(instr(lower(e.content), lower(?)) > 0 OR instr(lower(e.files_touched), lower(?)) > 0)');
+          params.push(st, st);
         } else {
           where.push('(instr(e.content, ?) > 0 OR instr(e.files_touched, ?) > 0)');
+          params.push(st, st);
         }
-        params.push(st, st);
       }
       const matchExpr = longTerms.map(escapeFtsPhrase).join(' AND ');
-      rows = db.prepare(`
+      const stmt = db.prepare(`
         SELECT e.session_uid, s.tool, s.repo, s.title, e.seq, e.role, e.created_at,
                e.content, e.files_touched, bm25(events_fts) AS rank
         FROM events_fts
@@ -279,7 +290,19 @@ function toolSessionsSearch(args = {}, cfg) {
         ${where.length ? 'AND ' + where.join(' AND ') : ''}
         ORDER BY rank ASC, e.created_at DESC
         LIMIT ?
-      `).all(matchExpr, ...params, limit);
+      `);
+      if (jsShortTerms.length === 0) {
+        rows = stmt.all(matchExpr, ...params, limit);
+      } else {
+        for (const r of stmt.iterate(matchExpr, ...params, MAX_SHORT_SCAN_EVENTS)) {
+          const contentLow = r.content.toLowerCase();
+          const filesLow = r.files_touched ? r.files_touched.toLowerCase() : '';
+          if (jsShortTerms.every((st) => contentLow.includes(st) || (filesLow && filesLow.includes(st)))) {
+            rows.push(r);
+            if (rows.length >= limit) break;
+          }
+        }
+      }
     } else {
       // Bounded streaming scan with SQL-level LIMIT (MAX_SHORT_SCAN_EVENTS + 1).
       // Ordering directly by e.created_at DESC lets SQLite walk idx_events_created without a temp B-tree
@@ -418,23 +441,27 @@ function toolNotesSearch(args = {}, cfg) {
 
   const where = [];
   const params = [];
+  const jsShortTerms = [];
   if (source) { where.push('n.source = ?'); params.push(source); }
   if (args.repo) { where.push('n.repo LIKE ?'); params.push(`%${String(args.repo)}%`); }
   for (const st of shortTerms) {
-    if (hasCaseDistinction(st)) {
+    if (hasNonAsciiCase(st)) {
+      jsShortTerms.push(st.toLowerCase());
+    } else if (hasCaseDistinction(st)) {
       where.push('(instr(lower(n.title), lower(?)) > 0 OR instr(lower(n.content), lower(?)) > 0)');
+      params.push(st, st);
     } else {
       where.push('(instr(n.title, ?) > 0 OR instr(n.content, ?) > 0)');
+      params.push(st, st);
     }
-    params.push(st, st);
   }
 
   const db = openReadDb(cfg.dbPath);
   try {
-    let rows;
-    if (longTerms.length > 0) {
-      const matchExpr = longTerms.map(escapeFtsPhrase).join(' AND ');
-      rows = db.prepare(`
+    let rows = [];
+    const sqlLimit = jsShortTerms.length === 0 ? limit : MAX_SHORT_SCAN_EVENTS;
+    const stmt = longTerms.length > 0
+      ? db.prepare(`
         SELECT n.note_uid, n.source, n.title, n.repo, n.file_path, n.updated_at, n.truncated, n.content
         FROM notes_fts
         JOIN notes n ON n.id = notes_fts.rowid
@@ -442,15 +469,29 @@ function toolNotesSearch(args = {}, cfg) {
         ${where.length ? 'AND ' + where.join(' AND ') : ''}
         ORDER BY bm25(notes_fts) ASC, n.updated_at DESC
         LIMIT ?
-      `).all(matchExpr, ...params, limit);
-    } else {
-      rows = db.prepare(`
+      `)
+      : db.prepare(`
         SELECT n.note_uid, n.source, n.title, n.repo, n.file_path, n.updated_at, n.truncated, n.content
         FROM notes n
         ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
         ORDER BY n.updated_at DESC
         LIMIT ?
-      `).all(...params, limit);
+      `);
+    const bindArgs = longTerms.length > 0
+      ? [longTerms.map(escapeFtsPhrase).join(' AND '), ...params, sqlLimit]
+      : [...params, sqlLimit];
+
+    if (jsShortTerms.length === 0) {
+      rows = stmt.all(...bindArgs);
+    } else {
+      for (const r of stmt.iterate(...bindArgs)) {
+        const titleLow = (r.title || '').toLowerCase();
+        const contentLow = (r.content || '').toLowerCase();
+        if (jsShortTerms.every((st) => titleLow.includes(st) || contentLow.includes(st))) {
+          rows.push(r);
+          if (rows.length >= limit) break;
+        }
+      }
     }
 
     const out = {
