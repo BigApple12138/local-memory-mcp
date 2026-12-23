@@ -10,7 +10,7 @@ import { MAX_NOTE_FILE_BYTES, redactSecrets, safeSliceStart, normalizeDateBound,
 
 const SERVER_INFO = {
   name: 'local-memory-mcp',
-  version: '0.3.0',
+  version: '0.4.0',
 };
 
 const SUPPORTED_PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -20,6 +20,8 @@ const SOURCE_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 const ALLOWED_PRAGMAS = new Set([
   'table_info', 'index_list', 'index_info', 'foreign_key_list', 'database_list', 'user_version', 'query_only',
 ]);
+const MAX_SHORT_SCAN_EVENTS = 30000;
+const ASCII_ONLY_RE = /^[\x00-\x7f]+$/;
 
 function toInt(val, def, min, max) {
   if (val === undefined || val === null || val === '') return def;
@@ -102,17 +104,29 @@ function getFileSize(p) {
   try { return fs.statSync(p).size; } catch { return 0; }
 }
 
+function normalizeForRootCheck(p) {
+  const resolved = path.resolve(p);
+  return (process.platform === 'win32' || process.platform === 'darwin') ? resolved.toLowerCase() : resolved;
+}
+
 function resolveRealSafe(p) {
-  try { return normalizePathKey(fs.realpathSync(p)); } catch { return normalizePathKey(p); }
+  try { return normalizeForRootCheck(fs.realpathSync(p)); } catch { return normalizeForRootCheck(p); }
+}
+
+function isFilesystemRoot(p) {
+  const parsed = path.parse(p);
+  return normalizeForRootCheck(parsed.root) === normalizeForRootCheck(p);
 }
 
 function isUnderAllowedNoteRoots(realFilePath, cfg) {
+  const target = normalizeForRootCheck(realFilePath);
   const roots = getAllowedNoteRoots(cfg).map(resolveRealSafe);
   for (const root of roots) {
-    if (!root) continue;
-    if (realFilePath === root) return true;
-    const sep = root.endsWith(path.sep) ? '' : path.sep;
-    if (realFilePath.startsWith(root + sep)) return true;
+    if (!root || isFilesystemRoot(root)) continue;
+    const rel = path.relative(root, target);
+    if (rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel))) {
+      return true;
+    }
   }
   return false;
 }
@@ -219,27 +233,36 @@ function toolSessionsSearch(args = {}, cfg) {
   const longTerms = terms.filter((t) => charLen(t) >= 3);
   const shortTerms = terms.filter((t) => charLen(t) < 3);
 
-  const where = [];
-  const params = [];
+  const baseWhere = [];
+  const baseParams = [];
 
-  if (tool) { where.push('s.tool = ?'); params.push(tool); }
-  if (args.repo) { where.push('s.repo LIKE ?'); params.push(`%${String(args.repo)}%`); }
+  if (tool) { baseWhere.push('s.tool = ?'); baseParams.push(tool); }
+  if (args.repo) { baseWhere.push('s.repo LIKE ?'); baseParams.push(`%${String(args.repo)}%`); }
   if (args.since) {
     const s = normalizeDateBound(String(args.since), false);
     if (!s) throw new Error(`Invalid since timestamp: ${args.since}`);
-    where.push('e.created_at >= ?');
-    params.push(s);
+    baseWhere.push('e.created_at >= ?');
+    baseParams.push(s);
   }
-  if (role) { where.push('e.role = ?'); params.push(role); }
-  for (const st of shortTerms) {
-    where.push('(instr(lower(e.content), lower(?)) > 0 OR instr(lower(e.files_touched), lower(?)) > 0)');
-    params.push(st, st);
-  }
+  if (role) { baseWhere.push('e.role = ?'); baseParams.push(role); }
 
   const db = openReadDb(cfg.dbPath);
   try {
-    let rows;
+    let rows = [];
+    let scannedEvents = 0;
+    let scanCapped = false;
+
     if (longTerms.length > 0) {
+      const where = [...baseWhere];
+      const params = [...baseParams];
+      for (const st of shortTerms) {
+        if (ASCII_ONLY_RE.test(st)) {
+          where.push('(instr(lower(e.content), lower(?)) > 0 OR instr(lower(e.files_touched), lower(?)) > 0)');
+        } else {
+          where.push('(instr(e.content, ?) > 0 OR instr(e.files_touched, ?) > 0)');
+        }
+        params.push(st, st);
+      }
       const matchExpr = longTerms.map(escapeFtsPhrase).join(' AND ');
       rows = db.prepare(`
         SELECT e.session_uid, s.tool, s.repo, s.title, e.seq, e.role, e.created_at,
@@ -253,15 +276,46 @@ function toolSessionsSearch(args = {}, cfg) {
         LIMIT ?
       `).all(matchExpr, ...params, limit);
     } else {
-      rows = db.prepare(`
+      // Bounded streaming scan with SQL-level LIMIT (MAX_SHORT_SCAN_EVENTS + 1) to avoid false scan_capped and cap SQLite work
+      const matchers = shortTerms.map((st) => ({
+        raw: st,
+        lower: st.toLowerCase(),
+        ascii: ASCII_ONLY_RE.test(st),
+      }));
+      const stmt = db.prepare(`
         SELECT e.session_uid, s.tool, s.repo, s.title, e.seq, e.role, e.created_at,
-               e.content, e.files_touched, 0 AS rank
+               e.content, e.files_touched
         FROM events e
         JOIN sessions s ON s.session_uid = e.session_uid
-        ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-        ORDER BY e.created_at DESC
+        ${baseWhere.length ? 'WHERE ' + baseWhere.join(' AND ') : ''}
+        ORDER BY (e.created_at = '') ASC, e.created_at DESC
         LIMIT ?
-      `).all(...params, limit);
+      `);
+      for (const r of stmt.iterate(...baseParams, MAX_SHORT_SCAN_EVENTS + 1)) {
+        if (scannedEvents >= MAX_SHORT_SCAN_EVENTS) {
+          scanCapped = true;
+          break;
+        }
+        scannedEvents += 1;
+        let ok = true;
+        for (const m of matchers) {
+          if (m.ascii) {
+            if (!(r.content.toLowerCase().includes(m.lower) || (r.files_touched && r.files_touched.toLowerCase().includes(m.lower)))) {
+              ok = false;
+              break;
+            }
+          } else {
+            if (!(r.content.includes(m.raw) || (r.files_touched && r.files_touched.includes(m.raw)))) {
+              ok = false;
+              break;
+            }
+          }
+        }
+        if (ok) {
+          rows.push(r);
+          if (rows.length >= limit) break;
+        }
+      }
     }
 
     const out = {
@@ -280,6 +334,13 @@ function toolSessionsSearch(args = {}, cfg) {
         files_touched: r.files_touched ? r.files_touched.split('\n').slice(0, 5) : [],
       })),
     };
+    if (longTerms.length === 0) {
+      out.scanned_events = scannedEvents;
+      if (scanCapped) {
+        out.scan_capped = true;
+        out.hint = `Short-term (<3 char) scan capped at latest ${MAX_SHORT_SCAN_EVENTS} events. Use >=3 char terms or narrow with tool/repo/since.`;
+      }
+    }
     if (syncRes?.errors > 0 || syncRes?.error) out.sync_warning = syncRes;
     return out;
   } finally {
@@ -353,7 +414,11 @@ function toolNotesSearch(args = {}, cfg) {
   if (source) { where.push('n.source = ?'); params.push(source); }
   if (args.repo) { where.push('n.repo LIKE ?'); params.push(`%${String(args.repo)}%`); }
   for (const st of shortTerms) {
-    where.push('(instr(lower(n.title), lower(?)) > 0 OR instr(lower(n.content), lower(?)) > 0)');
+    if (ASCII_ONLY_RE.test(st)) {
+      where.push('(instr(lower(n.title), lower(?)) > 0 OR instr(lower(n.content), lower(?)) > 0)');
+    } else {
+      where.push('(instr(n.title, ?) > 0 OR instr(n.content, ?) > 0)');
+    }
     params.push(st, st);
   }
 
@@ -363,7 +428,7 @@ function toolNotesSearch(args = {}, cfg) {
     if (longTerms.length > 0) {
       const matchExpr = longTerms.map(escapeFtsPhrase).join(' AND ');
       rows = db.prepare(`
-        SELECT n.note_uid, n.source, n.title, n.repo, n.file_path, n.updated_at, n.content
+        SELECT n.note_uid, n.source, n.title, n.repo, n.file_path, n.updated_at, n.truncated, n.content
         FROM notes_fts
         JOIN notes n ON n.id = notes_fts.rowid
         WHERE notes_fts MATCH ?
@@ -373,7 +438,7 @@ function toolNotesSearch(args = {}, cfg) {
       `).all(matchExpr, ...params, limit);
     } else {
       rows = db.prepare(`
-        SELECT n.note_uid, n.source, n.title, n.repo, n.file_path, n.updated_at, n.content
+        SELECT n.note_uid, n.source, n.title, n.repo, n.file_path, n.updated_at, n.truncated, n.content
         FROM notes n
         ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
         ORDER BY n.updated_at DESC
@@ -389,6 +454,7 @@ function toolNotesSearch(args = {}, cfg) {
         repo: r.repo,
         file_path: r.file_path,
         updated_at: r.updated_at,
+        content_truncated: Boolean(r.truncated),
         snippet: terms.length ? buildSnippet(r.content, terms, 220) : safeSliceStart(r.content, 320),
       })),
     };

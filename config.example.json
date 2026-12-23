@@ -1,6 +1,7 @@
 {
   "dbPath": "~/.local-memory/memory.db",
   "syncTtlMs": 20000,
+  "noteMaxChars": 524288,
   "enabledTools": [
     "claude-code",
     "codex",
@@ -27,7 +28,7 @@
     {
       "path": "~/Documents/ObsidianVault",
       "defaultSource": "kb-note",
-      "maxChars": 80000,
+      "maxChars": 524288,
       "skipDirs": [
         ".git",
         ".obsidian",

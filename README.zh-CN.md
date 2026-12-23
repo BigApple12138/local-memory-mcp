@@ -6,7 +6,7 @@
 
 <p>
   <strong>零依赖、本地优先的 SQLite + FTS5（trigram）跨 Agent 统一记忆与 Obsidian/Markdown 知识库 MCP 服务。</strong><br/>
-  开箱打通 <strong>Claude Code</strong>、<strong>Codex CLI</strong>、<strong>Antigravity</strong>、<strong>Qoder</strong>、<strong>DSH</strong> 与 <strong>WorkBuddy</strong> —— <code>$0</code> 写入成本，闲时 <code>0</code> 上下文膨胀。
+  开箱打通 <strong>Claude Code</strong>、<strong>Codex（CLI &amp; 桌面端）</strong>、<strong>Antigravity</strong>、<strong>Qoder</strong>、<strong>DSH</strong> 与 <strong>WorkBuddy</strong> —— <code>$0</code> 写入成本，闲时 <code>0</code> 上下文膨胀。
 </p>
 
 <p>
@@ -124,7 +124,7 @@ flowchart LR
   | 工具 | 默认日志路径 | 格式与附带记忆 |
   | :--- | :--- | :--- |
   | **Claude Code** | `~/.claude/projects/*/*.jsonl` | JSONL + `~/.claude/CLAUDE.md` |
-  | **OpenAI Codex CLI** | `~/.codex/sessions/**/*.jsonl` | JSONL（`response_item` / `event_msg`）+ `~/.codex/AGENTS.md` |
+  | **OpenAI Codex（CLI & 桌面端）** | `~/.codex/sessions/**/*.jsonl`（支持 `$CODEX_HOME`） | JSONL（`response_item` / `event_msg`）+ `AGENTS.md` |
   | **Antigravity** | `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl` | JSONL（`USER_INPUT` / `PLANNER_RESPONSE`） |
   | **Qoder** | `~/.qoder-cn/projects/*/*.jsonl`、`~/.qoder/projects/*/*.jsonl` | JSONL + `~/.qoder-cn/memory/*.md` |
   | **DSH** | `~/.dsh/sessions/*/*/session.v4.jsonl.zstd` | 多帧拼接 zstd 逐帧无损解码 |
@@ -210,7 +210,7 @@ npm run status
 </details>
 
 <details>
-<summary><strong>OpenAI Codex CLI（<code>~/.codex/config.toml</code>）</strong></summary>
+<summary><strong>OpenAI Codex CLI / 桌面端（<code>~/.codex/config.toml</code>）</strong></summary>
 
 ```toml
 [mcp_servers.local-memory]
@@ -277,6 +277,7 @@ args = ["--no-warnings", "/path/to/local-memory-mcp/bin/cli.mjs"]
 {
   "dbPath": "~/.local-memory/memory.db",
   "syncTtlMs": 20000,
+  "noteMaxChars": 524288,
   "enabledTools": ["claude-code", "codex", "antigravity", "qoder", "dsh", "workbuddy"],
   "toolPaths": {
     "claude-code": { "sessionsDir": "~/.claude/projects" },
@@ -289,7 +290,7 @@ args = ["--no-warnings", "/path/to/local-memory-mcp/bin/cli.mjs"]
     {
       "path": "~/Documents/ObsidianVault",
       "defaultSource": "kb-note",
-      "maxChars": 80000,
+      "maxChars": 524288,
       "skipDirs": [".git", ".obsidian", ".trash", "node_modules", "__pycache__"],
       "skipFilenameContains": ["template"],
       "rules": [
@@ -338,7 +339,7 @@ node --no-warnings bin/cli.mjs --help           # 查看帮助
 
 ## 路线图
 
-- [ ] 超大活跃会话文件按字节偏移尾部增量续读
+- [x] 超大活跃会话文件按字节偏移尾部增量续读（`v0.4.0`）
 - [ ] 更多编辑器/客户端日志适配器（Cursor / Windsurf / Cline 可选插件）
 - [ ] 支持 MCP `resources` 暴露常驻 L1 知识库索引
 - [ ] 发布到 npm，支持一行 `npx local-memory-mcp` 零克隆启动

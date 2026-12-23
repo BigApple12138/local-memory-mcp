@@ -11,7 +11,7 @@ import readline from 'node:readline';
 
 import { redactSecrets, cleanInjectedNoise, toIsoTime, inferRepo, safeSliceStart, extractFileMentions } from '../src/redact.mjs';
 import { decodeMultiFrameZstd, syncAll } from '../src/ingest.mjs';
-import { loadConfig } from '../src/config.mjs';
+import { loadConfig, expandHome } from '../src/config.mjs';
 import { openWriteDb } from '../src/schema.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -57,6 +57,10 @@ const dec = decodeMultiFrameZstd(multiZstd);
 assert.equal(dec.okFrames, 3);
 assert.equal(dec.failedFrames, 0);
 assert.throws(() => decodeMultiFrameZstd(Buffer.from('plain text')));
+assert.throws(() => decodeMultiFrameZstd(multiZstd, 20), /safety limit/i, 'zstd bomb limit must reject oversized output');
+
+// Relative path in config resolves against config dir (not volatile process.cwd())
+assert.equal(expandHome('./data/mem.db', path.resolve('/opt/lm')), path.resolve('/opt/lm/data/mem.db'));
 
 console.log('Unit tests OK!');
 
@@ -110,8 +114,12 @@ try {
     JSON.stringify({ type: 'message', role: 'assistant', timestamp: 1766280002000, cwd: '/work/payments-api', content: [{ type: 'output_text', text: '补偿队列每 5 分钟重试一次。' }] }),
   ].join('\n'));
 
-  // 7) Synthetic Obsidian Knowledge Base
+  // 7) Synthetic Obsidian Knowledge Base (including 120 KB note, ..hidden.md edge case, and sibling vault-evil outside root)
   const kbDistilled = writeFile('vault/02_Distilled/idempotency.md', '# 幂等性设计规范\n\n所有写接口必须携带幂等键并落地唯一索引。\n密码：NeverLeakMe123\n');
+  const kbDotHidden = writeFile('vault/02_Distilled/..hidden.md', '# 点开头合法笔记\n验证 rel !== ".." 不会误拦。\n');
+  const siblingEvil = writeFile('vault-evil/secret.md', '# 兄弟目录越界文件\n不应被 note_read 放行。\n');
+  const midPadding = 'padding line for large markdown document testing\n'.repeat(1200);
+  writeFile('vault/02_Distilled/large-gotchas.md', `# 大型踩坑全集\n\n${midPadding}\n核心中段隐藏线索_MIDDLE_MARKER_998\n${midPadding}\n`);
   writeFile('vault/05_Projects/pay-wiki/pitfalls.md', '# Payments API 避坑指南\n\n超时重试必须区分可重试错误码。\n');
   writeFile('vault/00_Templates/note-template.md', '# Template should be skipped\n');
   const removableNote = writeFile('vault/02_Distilled/temp-note.md', '# 临时笔记\n待删内容。\n');
@@ -145,12 +153,56 @@ try {
     ],
   }, null, 2));
 
-  // Verify initial full sync + deletion reclamation
+  // Verify initial full sync + deletion reclamation + byte-offset tail append + partial-line safety + rewrite fallback
   const cfg = loadConfig(cfgPath);
   const s1 = syncAll({ config: cfg, full: true });
   assert.equal(s1.errors, 0);
   assert.equal(s1.updatedSessions, 7);
-  assert.equal(s1.updatedNotes, 3); // template skipped!
+  assert.equal(s1.updatedNotes, 5); // template skipped!
+
+  // Tail-append test: append 1 complete turn + 1 half-written incomplete JSON line to q-sess-1.jsonl
+  const qSessPath = path.join(tmpRoot, 'qoder', 'proj-b', 'q-sess-1.jsonl');
+  const partialLineHead = '{"type":"assistant","timestamp":"2026-12-21T02:05:00Z","cwd":"/work/payments-api","message":{"role":"assistant","content":[{"type":"text","text":"';
+  const partialLineTail = '尾部半行续写成功_PARTIAL_TAIL_OK"}]}}\n';
+  fs.appendFileSync(
+    qSessPath,
+    '\n' + JSON.stringify({ type: 'user', timestamp: '2026-12-21T02:04:00Z', cwd: '/work/payments-api', message: { role: 'user', content: '新增尾部续读验证_TAIL_APPEND_OK' } }) + '\n' + partialLineHead
+  );
+  const sTail1 = syncAll({ config: cfg, full: false });
+  assert.equal(sTail1.errors, 0);
+  assert.equal(sTail1.tailAppendedSessions, 1, 'Expected O(delta) byte-offset tail append');
+  assert.equal(sTail1.insertedEvents, 1, 'Half-written trailing line must wait without error');
+
+  // Complete the half-written line and sync again
+  fs.appendFileSync(qSessPath, partialLineTail);
+  const sTail2 = syncAll({ config: cfg, full: false });
+  assert.equal(sTail2.tailAppendedSessions, 1);
+  assert.equal(sTail2.insertedEvents, 1, 'Completed trailing line must be appended on next sync');
+
+  // >4 KB session file: verify tail_hash catches mid-file rewrite beyond byte 4096 while head stays identical (I4)
+  const bigPrefix = JSON.stringify({ type: 'user', timestamp: '2026-12-21T03:00:00Z', cwd: '/work/payments-api', message: { role: 'user', content: 'HEAD_STAYS_SAME_' + 'X'.repeat(4500) } });
+  const bigLine2Orig = JSON.stringify({ type: 'assistant', timestamp: '2026-12-21T03:01:00Z', cwd: '/work/payments-api', message: { role: 'assistant', content: [{ type: 'text', text: 'MID_ORIGINAL_CONTENT_' + 'Y'.repeat(500) }] } });
+  const bigPath = writeFile('qoder/proj-b/q-big-tail.jsonl', `${bigPrefix}\n${bigLine2Orig}\n`);
+  const sBig1 = syncAll({ config: cfg, full: false });
+  assert.equal(sBig1.updatedSessions, 1);
+
+  // Rewrite line 2 (past 4 KB, so head_hash is identical!) and grow file -> tail_hash mismatch MUST trigger full re-parse
+  const bigLine2Rewritten = JSON.stringify({ type: 'assistant', timestamp: '2026-12-21T03:02:00Z', cwd: '/work/payments-api', message: { role: 'assistant', content: [{ type: 'text', text: 'MID_REWRITTEN_DETECTED_OK_' + 'Z'.repeat(800) }] } });
+  fs.writeFileSync(bigPath, `${bigPrefix}\n${bigLine2Rewritten}\n`);
+  const sBig2 = syncAll({ config: cfg, full: false });
+  assert.equal(sBig2.tailAppendedSessions, 0, 'Mid-file (>4KB) rewrite must invalidate tail_hash and fall back to full re-parse');
+  assert.equal(sBig2.updatedSessions, 1);
+
+  // Rewrite-fallback test: rewrite codex file from byte 0 (changes head_hash) with larger size -> must full re-parse
+  const codexSessPath = path.join(tmpRoot, 'codex', '2026', '12', '20', 'rollout-cx-1.jsonl');
+  fs.writeFileSync(codexSessPath, [
+    JSON.stringify({ type: 'session_meta', timestamp: '2026-12-20T09:00:00Z', payload: { cwd: '/work/web-console' } }),
+    JSON.stringify({ type: 'response_item', timestamp: '2026-12-20T09:00:05Z', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '重写后保留虚拟滚动性能指标并追加更多说明文字确保文件更长' }] } }),
+    JSON.stringify({ type: 'response_item', timestamp: '2026-12-20T09:01:00Z', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '已完成 web-console 虚拟滚动重构与重写回退校验_REWRITE_OK。' }] } }),
+  ].join('\n'));
+  const sRewrite = syncAll({ config: cfg, full: false });
+  assert.equal(sRewrite.tailAppendedSessions, 0, 'Head-hash mismatch must fall back to full re-parse');
+  assert.equal(sRewrite.updatedSessions, 1);
 
   fs.unlinkSync(removableSession);
   fs.unlinkSync(removableNote);
@@ -164,13 +216,15 @@ try {
   assert.equal(s2.deletedSessions, 1, 'Deleted session file must be reclaimed (and moved session preserved)');
   assert.equal(s2.deletedNotes, 1, 'Deleted note file must be reclaimed');
 
-  // Inject an out-of-root rogue note record directly into DB to verify note_read root-sandbox enforcement (M19)
+  // Inject out-of-root rogue note records (config.json & sibling /vault-evil) directly into DB to verify note_read realpath sandbox
   const rogueDb = openWriteDb(dbPath);
   try {
-    rogueDb.prepare(`
+    const ins = rogueDb.prepare(`
       INSERT INTO notes (note_uid, source, title, repo, file_path, updated_at, file_mtime_ms, file_size, content)
-      VALUES ('rogue:cfg', 'kb-index', 'rogue', '', ?, '2026-12-21T00:00:00Z', 1, 10, 'rogue')
-    `).run(cfgPath);
+      VALUES (?, 'kb-index', 'rogue', '', ?, '2026-12-21T00:00:00Z', 1, 10, 'rogue')
+    `);
+    ins.run('rogue:cfg', cfgPath);
+    ins.run('rogue:sibling', siblingEvil);
   } finally {
     rogueDb.close();
   }
@@ -259,6 +313,18 @@ try {
     const repoHit = parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: 'payments-api' } }));
     assert.ok(repoHit.data.count >= 2);
 
+    // Tail-appended turns, rewrite fallback turns, and >4KB mid-rewrite detection must all work
+    assert.equal(parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: 'TAIL_APPEND_OK' } })).data.count, 1);
+    assert.equal(parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: 'PARTIAL_TAIL_OK' } })).data.count, 1);
+    assert.equal(parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: 'REWRITE_OK' } })).data.count, 1);
+    assert.equal(parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: 'MID_REWRITTEN_DETECTED_OK' } })).data.count, 1);
+    assert.equal(parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: 'MID_ORIGINAL_CONTENT' } })).data.count, 0);
+
+    // 120 KB large note middle content must be searchable with content_truncated === false
+    const midNote = parseTool(await rpc('tools/call', { name: 'notes_search', arguments: { query: 'MIDDLE_MARKER_998', source: 'kb-distilled' } }));
+    assert.equal(midNote.data.count, 1);
+    assert.equal(midNote.data.notes[0].content_truncated, false);
+
     // NaN / invalid enum hardening
     const nanList = parseTool(await rpc('tools/call', { name: 'sessions_list', arguments: { limit: 'abc', until: '2026-12-22' } }));
     assert.equal(nanList.isError, false);
@@ -278,9 +344,16 @@ try {
     const noteRead = parseTool(await rpc('tools/call', { name: 'note_read', arguments: { file_path: kbDistilled, start_line: 'bad', end_line: 20 } }));
     assert.equal(noteRead.isError, false);
     assert.ok(!noteRead.data.content.includes('NeverLeakMe123'), 'Secrets must be redacted in note_read');
+    // Legal ..hidden.md inside vault must be allowed (M6)
+    const dotRead = parseTool(await rpc('tools/call', { name: 'note_read', arguments: { file_path: kbDotHidden } }));
+    assert.equal(dotRead.isError, false, 'Legal ..hidden.md inside allowed root must not be falsely blocked');
+    // Out-of-root config.json AND same-prefix sibling /vault-evil must both be rejected
     const rogueRead = parseTool(await rpc('tools/call', { name: 'note_read', arguments: { file_path: cfgPath } }));
     assert.equal(rogueRead.isError, true);
     assert.match(rogueRead.raw, /Access denied/i, 'DB-injected out-of-root file must be blocked by realpath sandbox');
+    const siblingRead = parseTool(await rpc('tools/call', { name: 'note_read', arguments: { file_path: siblingEvil } }));
+    assert.equal(siblingRead.isError, true);
+    assert.match(siblingRead.raw, /Access denied/i, 'Same-prefix sibling directory (/vault-evil) must be rejected');
 
     // sessions_query positive (replace + streaming has_more + PRAGMA) & 10 negative bypasses
     const qPos = parseTool(await rpc('tools/call', {
