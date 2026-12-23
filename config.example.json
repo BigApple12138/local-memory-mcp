@@ -18,35 +18,11 @@
     "my-backend-service",
     "my-frontend-app"
   ],
-  "repoAliases": {
-    "backend-wiki": "my-backend-service"
-  },
+  "repoAliases": {},
   "workspaceRoots": [
     "~/workspace"
   ],
-  "knowledgeBases": [
-    {
-      "path": "~/Documents/ObsidianVault",
-      "defaultSource": "kb-note",
-      "maxChars": 524288,
-      "skipDirs": [
-        ".git",
-        ".obsidian",
-        ".trash",
-        "node_modules",
-        "__pycache__"
-      ],
-      "skipFilenameContains": [
-        "template"
-      ],
-      "rules": [
-        { "prefix": "02_Distilled/", "source": "kb-distilled" },
-        { "prefix": "05_Projects/", "source": "kb-repo-wiki" },
-        { "prefix": "03_Output/", "source": "kb-output" },
-        { "prefix": "01_Inbox/", "source": "kb-inbox" }
-      ]
-    }
-  ],
+  "knowledgeBases": [],
   "extraNoteDirs": [],
   "extraNoteFiles": []
 }
