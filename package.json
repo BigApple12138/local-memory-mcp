@@ -50,6 +50,7 @@
   "files": [
     "bin/",
     "src/",
+    "docs/",
     "mcp-server.mjs",
     "ingest.mjs",
     "config.example.json",

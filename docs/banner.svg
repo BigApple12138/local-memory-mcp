@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="local-memory-mcp banner">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b1020"/>
+      <stop offset="52%" stop-color="#111a33"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="55%" stop-color="#818cf8"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="22%" cy="30%" r="48%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="82%" cy="68%" r="46%">
+      <stop offset="0%" stop-color="#34d399" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#34d399" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#94a3b8" stroke-opacity="0.06" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="320" rx="20" fill="url(#bg)"/>
+  <rect width="1200" height="320" rx="20" fill="url(#grid)"/>
+  <rect width="1200" height="320" rx="20" fill="url(#glow1)"/>
+  <rect width="1200" height="320" rx="20" fill="url(#glow2)"/>
+  <rect x="1" y="1" width="1198" height="318" rx="19" fill="none" stroke="#334155" stroke-opacity="0.7" stroke-width="1.5"/>
+
+  <!-- Left: Title & Tagline -->
+  <g transform="translate(68, 68)">
+    <rect x="0" y="0" width="218" height="28" rx="14" fill="#1e293b" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="1"/>
+    <circle cx="16" cy="14" r="4.5" fill="#34d399"/>
+    <text x="30" y="18.5" fill="#cbd5e1" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" font-weight="600">ZERO-DEP · NODE 22+ · MCP</text>
+
+    <text x="0" y="84" fill="#f8fafc" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="52" font-weight="800" letter-spacing="-1.2">local-memory-mcp</text>
+    <rect x="2" y="98" width="140" height="4" rx="2" fill="url(#accent)"/>
+
+    <text x="0" y="136" fill="#cbd5e1" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="19.5" font-weight="500">Local-first SQLite + FTS5 unified memory across AI coding agents</text>
+    <text x="0" y="164" fill="#94a3b8" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="16">Keep raw session logs lossless. Search at query time. Fuse your Obsidian vaults.</text>
+
+    <!-- Bottom pills -->
+    <g transform="translate(0, 186)" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#e2e8f0">
+      <rect x="0" y="0" width="106" height="26" rx="6" fill="#0f172a" stroke="#334155"/>
+      <text x="53" y="17" text-anchor="middle">Claude Code</text>
+      <rect x="114" y="0" width="66" height="26" rx="6" fill="#0f172a" stroke="#334155"/>
+      <text x="147" y="17" text-anchor="middle">Codex</text>
+      <rect x="188" y="0" width="104" height="26" rx="6" fill="#0f172a" stroke="#334155"/>
+      <text x="240" y="17" text-anchor="middle">Antigravity</text>
+      <rect x="300" y="0" width="64" height="26" rx="6" fill="#0f172a" stroke="#334155"/>
+      <text x="332" y="17" text-anchor="middle">Qoder</text>
+      <rect x="372" y="0" width="52" height="26" rx="6" fill="#0f172a" stroke="#334155"/>
+      <text x="398" y="17" text-anchor="middle">DSH</text>
+      <rect x="432" y="0" width="92" height="26" rx="6" fill="#0f172a" stroke="#334155"/>
+      <text x="478" y="17" text-anchor="middle">WorkBuddy</text>
+      <rect x="532" y="0" width="98" height="26" rx="6" fill="#132a2e" stroke="#34d399" stroke-opacity="0.5"/>
+      <text x="581" y="17" text-anchor="middle" fill="#6ee7b7">+ Obsidian</text>
+    </g>
+  </g>
+
+  <!-- Right: L0 / L1 / L2 Stack Graphic -->
+  <g transform="translate(810, 56)">
+    <!-- L0 -->
+    <rect x="0" y="0" width="322" height="56" rx="12" fill="#131c31" stroke="#38bdf8" stroke-opacity="0.65" stroke-width="1.2"/>
+    <rect x="14" y="15" width="38" height="26" rx="6" fill="#0c4a6e"/>
+    <text x="33" y="32.5" text-anchor="middle" fill="#7dd3fc" font-family="ui-monospace, monospace" font-size="13" font-weight="700">L0</text>
+    <text x="64" y="26" fill="#f1f5f9" font-family="system-ui, sans-serif" font-size="14" font-weight="700">Hot Cache · 0-Hop Rules</text>
+    <text x="64" y="44" fill="#94a3b8" font-family="ui-monospace, monospace" font-size="11.5">CLAUDE.md · AGENTS.md · GEMINI.md</text>
+
+    <!-- Connector -->
+    <line x1="161" y1="56" x2="161" y2="74" stroke="#475569" stroke-width="1.5" stroke-dasharray="3 3"/>
+
+    <!-- L1 -->
+    <rect x="0" y="74" width="322" height="58" rx="12" fill="#131c31" stroke="#818cf8" stroke-opacity="0.7" stroke-width="1.2"/>
+    <rect x="14" y="90" width="38" height="26" rx="6" fill="#312e81"/>
+    <text x="33" y="107.5" text-anchor="middle" fill="#c7d2fe" font-family="ui-monospace, monospace" font-size="13" font-weight="700">L1</text>
+    <text x="64" y="101" fill="#f1f5f9" font-family="system-ui, sans-serif" font-size="14" font-weight="700">High-Scent Index · 1-Hop</text>
+    <text x="64" y="119" fill="#94a3b8" font-family="ui-monospace, monospace" font-size="11.5">Obsidian KB · FTS5 Trigram · Snippets</text>
+
+    <!-- Connector -->
+    <line x1="161" y1="132" x2="161" y2="150" stroke="#475569" stroke-width="1.5" stroke-dasharray="3 3"/>
+
+    <!-- L2 -->
+    <rect x="0" y="150" width="322" height="60" rx="12" fill="#10212b" stroke="#34d399" stroke-opacity="0.75" stroke-width="1.2"/>
+    <rect x="14" y="167" width="38" height="26" rx="6" fill="#064e3b"/>
+    <text x="33" y="184.5" text-anchor="middle" fill="#6ee7b7" font-family="ui-monospace, monospace" font-size="13" font-weight="700">L2</text>
+    <text x="64" y="178" fill="#f1f5f9" font-family="system-ui, sans-serif" font-size="14" font-weight="700">Immutable Event Log · Lossless</text>
+    <text x="64" y="196" fill="#94a3b8" font-family="ui-monospace, monospace" font-size="11.5">SQLite WAL · Read-Only SQL · $0 Ingest</text>
+  </g>
+</svg>

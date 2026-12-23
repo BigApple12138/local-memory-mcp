@@ -1,94 +1,163 @@
-# local-memory-mcp
+<div align="center">
 
-**Zero-dependency, local-first unified memory & Markdown/Obsidian knowledge-base MCP server across AI coding agents.**
+<img src="docs/banner.svg" alt="local-memory-mcp banner" width="100%" />
 
-[English](README.md) · [简体中文](README.zh-CN.md)
+<h3>Never lose context when switching between AI coding agents.</h3>
 
-[![Node.js >= 22.15](https://img.shields.io/badge/node-%3E%3D22.15-339933.svg)](https://nodejs.org/)
-[![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](#why-zero-dependencies)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+<p>
+  <strong>Zero-dependency, local-first SQLite + FTS5 (trigram) unified memory &amp; Obsidian/Markdown knowledge-base MCP server.</strong><br/>
+  Unifies <strong>Claude Code</strong>, <strong>Codex CLI</strong>, <strong>Antigravity</strong>, <strong>Qoder</strong>, <strong>DSH</strong>, and <strong>WorkBuddy</strong> — with <code>$0</code> ingest cost and <code>0</code> idle context bloat.
+</p>
 
-Inspired by [*The Bitter Lesson for Agent Memory*](https://hatchery.build/blog/the-bitter-lesson-for-agent-memory): instead of spending LLM tokens at ingest time to lossily compress conversations into black-box vector stores or entity graphs, **keep every raw session event lossless in a local SQLite + FTS5 log and let the agent search it directly at query time**.
+<p>
+  <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%3E%3D22.15-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js >= 22.15" /></a>
+  <img src="https://img.shields.io/badge/Dependencies-0-10b981?style=flat-square" alt="Zero Dependencies" />
+  <img src="https://img.shields.io/badge/Agents-6%20Built--in%20%2B%20Obsidian-6366f1?style=flat-square" alt="6 Agents + Obsidian" />
+  <img src="https://img.shields.io/badge/Search-CJK%20%2B%20Latin%20FTS5-0ea5e9?style=flat-square" alt="CJK + Latin FTS5" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square" alt="MIT License" /></a>
+</p>
+
+<p>
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+<p>
+  <a href="#why-local-memory-mcp">Why</a> ·
+  <a href="#see-it-in-action">In Action</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#connect-your-clients">Clients</a> ·
+  <a href="#mcp-tools">Tools</a> ·
+  <a href="#security-by-default">Security</a>
+</p>
+
+</div>
 
 ---
 
-## Architecture (L0 / L1 / L2)
+## Why `local-memory-mcp`?
+
+If you use more than one AI coding tool (e.g., **Claude Code** for deep refactors, **Codex** for background tasks, **Antigravity / Qoder / DSH / WorkBuddy** for daily workflows), your engineering decisions are trapped in isolated silos.
+
+Inspired by [*The Bitter Lesson for Agent Memory*](https://hatchery.build/blog/the-bitter-lesson-for-agent-memory), `local-memory-mcp` takes a deliberately simple, model-native approach:
+
+> **Stop paying LLM tokens at ingest time to lossily compress conversations into black-box vector stores or entity graphs. Keep every raw session event lossless in a local SQLite + FTS5 database, and let the agent query it directly at test time.**
+
+| Dimension | Cloud / Vector Memory (Mem0, etc.) | Prompt Stuffing / Startup Hooks | **`local-memory-mcp`** |
+| :--- | :--- | :--- | :--- |
+| **Ingest Cost** | LLM extraction on every turn | `$0` | **`$0` (pure local SQLite + FTS5)** |
+| **Idle Context Tax** | Top-K injected on every prompt | Huge fixed prompt bloat | **`0` DB tokens idle (agentic pull on demand)** |
+| **Information Fidelity** | Lossy upfront fact compression | Truncated / forgotten | **100% lossless verbatim event log + line-accurate notes** |
+| **Privacy** | Uploads transcripts to 3rd-party cloud | Local | **100% local + built-in secret redaction** |
+| **Multi-Tool Continuity** | Requires per-tool hooks & sync | Per-tool only | **Reads 6 agents' native logs directly** |
+| **Future-Proofing** | Hand-crafted heuristics age poorly | Fixed window | **Gets smarter automatically as models improve at SQL/search** |
+
+---
+
+## See It in Action
+
+Suppose yesterday you debugged a subtle token-bucket edge case in **Claude Code** and documented the rate-limit policy in your **Obsidian vault**. Today you open **Antigravity** (or **Codex** / **Qoder**) and ask:
 
 ```text
-+-----------------------------------------------------------------------+
-|  Your AI Coding Agents (Claude Code / Codex / Antigravity / Qoder /   |
-|  DSH / WorkBuddy) — any MCP-compatible client                         |
-+-----------------------------------+-----------------------------------+
-                                    | stdio JSON-RPC 2.0 (7 read-only tools)
-                                    v
-+-----------------------------------------------------------------------+
-|  local-memory-mcp  (Pure Node.js >= 22.15, zero npm dependencies)     |
-|  - Auto incremental sync (20s TTL, cross-process lock, 0 write locks  |
-|    on cache hit)                                                      |
-|  - CJK + Latin full-text search (FTS5 trigram + <3-char auto fallback)|
-|  - Secret redaction before indexing & before note_read                |
-+-------------------+-----------------------------------+---------------+
-                    |                                   |
-                    v                                   v
-   +--------------------------------+   +-------------------------------+
-   | L1 · High-Scent Index          |   | L2 · Immutable Event Log      |
-   | - Obsidian / Markdown Vaults   |   | - Claude Code (.jsonl)        |
-   | - Tool memory/*.md notes       |   | - Codex CLI (.jsonl)          |
-   | - Session titles & previews    |   | - Antigravity (transcript)    |
-   | - Line-accurate note_read      |   | - Qoder (.jsonl)              |
-   +--------------------------------+   | - DSH (multi-frame .zstd)     |
-                                        | - WorkBuddy (.jsonl)          |
-                                        +-------------------------------+
+You: "Before I touch the gateway middleware, why did we cap burst size yesterday,
+      and what does our idempotency doc say?"
 ```
 
-> **L0 (Hot Cache)** stays in your existing agent rules (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`). `local-memory-mcp` provides **L1 + L2** shared across every tool on your machine.
+Behind the scenes, the agent pulls **only what it needs** in 2 millisecond-fast hops:
+
+```text
+1. sessions_search({ query: "burst size", repo: "payments-api" })
+   -> Hits claude-code:sess-9f2a (seq 42) with exact snippet & timestamp
+2. sessions_read({ session_uid: "claude-code:sess-9f2a", from_seq: 40, to_seq: 45 })
+   -> Reads the exact verbatim decision & error trace from yesterday
+3. notes_search({ query: "idempotency", source: "kb-distilled" }) -> note_read(...)
+   -> Pulls lines 1..45 verbatim from your Obsidian vault
+```
+
+No copy-pasting transcripts. No cloud API bill. No noisy startup prompt injection.
 
 ---
 
-## Features
+## Architecture
 
-- **Zero External Dependencies**: Uses Node.js 22+ built-in `node:sqlite`, `FTS5 (trigram)`, and `zlib.zstdDecompressSync`. No Docker, no Python venv, no vector DB, no cloud API key, `$0` ingest cost.
-- **6 Coding Agents Out of the Box**:
-  | Agent | Default Log Location | Format |
-  |---|---|---|
-  | **Claude Code** | `~/.claude/projects/*/*.jsonl` | JSONL (+ `~/.claude/CLAUDE.md`) |
-  | **OpenAI Codex CLI** | `~/.codex/sessions/**/*.jsonl` | JSONL (+ `~/.codex/AGENTS.md`) |
-  | **Antigravity** | `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl` | JSONL |
-  | **Qoder** | `~/.qoder-cn/projects/*/*.jsonl`, `~/.qoder/projects/*/*.jsonl` | JSONL (+ `memory/*.md`) |
-  | **DSH** | `~/.dsh/sessions/*/*/session.v4.jsonl.zstd` | Multi-frame concatenated zstd |
-  | **WorkBuddy** | `~/.workbuddy/projects/*/*.jsonl` | JSONL (+ `memory/*.md`, `MEMORY.md`) |
-- **Obsidian / Markdown Knowledge Base Fusion**: Index one or more Markdown vaults with custom folder-to-tag rules (`kb-distilled`, `kb-repo-wiki`, etc.), repo alias mapping, automatic stale-file reclamation, and lossless line-range reading via `note_read`.
-- **CJK + Latin Full-Text Search**: Uses SQLite `FTS5 trigram` for `>= 3` code-point terms (handles Chinese/Japanese/Korean substrings natively without external tokenizers) and seamlessly falls back to case-insensitive scans for 1–2 character terms (e.g. `AI`, `DB`, `风控`).
-- **Hardened Read-Only Security**:
-  - Dedicated read-only SQLite connection (`readOnly: true` + `PRAGMA query_only = ON`) + SQL AST-style validator blocking multi-statements, DDL/DML, `PRAGMA` setters, and `load_extension` while allowing safe functions like `replace(...)`.
-  - Streaming row iteration (`stmt.iterate()`) with hard row & character caps so queries never OOM the server.
-  - `note_read` enforces `lstat` symlink rejection, `realpath` root-allowlist checks, and a 4 MB file size cap.
-  - Built-in secret redaction (private keys with ReDoS bounds, API keys, JWTs, Bearer/Basic headers, URL credentials, English & Chinese password/token assignments).
+`local-memory-mcp` implements a computer-inspired **L0 / L1 / L2 memory hierarchy** over an immutable event log:
+
+```mermaid
+flowchart LR
+  subgraph Sources["Local Sources (Read-Only Scan)"]
+    A1["Claude Code<br/>~/.claude/projects/*.jsonl"]
+    A2["Codex CLI<br/>~/.codex/sessions/**/*.jsonl"]
+    A3["Antigravity<br/>~/.gemini/antigravity/brain/*"]
+    A4["Qoder<br/>~/.qoder-cn/projects/*.jsonl"]
+    A5["DSH<br/>~/.dsh/sessions/**/*.jsonl.zstd"]
+    A6["WorkBuddy<br/>~/.workbuddy/projects/*.jsonl"]
+    KB["Obsidian / Markdown Vaults<br/>+ Tool memory/*.md"]
+  end
+
+  subgraph Core["local-memory-mcp (Pure Node 22+, 0 npm deps)"]
+    ING["Incremental Ingestor<br/>mtime+size · multi-frame zstd<br/>O(n) secret redaction · lockfile"]
+    DB[("SQLite WAL + FTS5 (trigram)<br/>L1 Notes &amp; Session Index<br/>L2 Immutable Event Log")]
+    MCP["Read-Only stdio MCP Server<br/>7 Tools · Streaming SQL Sandbox<br/>Symlink-Safe note_read"]
+  end
+
+  subgraph Clients["Any MCP Client (+ L0 Global Rules)"]
+    C["Claude Code · Codex · Antigravity<br/>Qoder · DSH · WorkBuddy"]
+  end
+
+  A1 & A2 & A3 & A4 & A5 & A6 & KB --> ING
+  ING --> DB
+  DB --> MCP
+  MCP <-->|"On-demand pull<br/>(20s TTL auto-sync)"| C
+```
+
+- **L0 · Hot Cache (0-hop)** — Your existing `CLAUDE.md`, `AGENTS.md`, or `GEMINI.md` global rules.
+- **L1 · High-Scent Index (1-hop)** — Obsidian / Markdown vaults (with custom folder-to-tag partitions), tool `memory/*.md`, and session metadata/previews.
+- **L2 · Immutable Event Log (verbatim source of truth)** — Full-fidelity SQLite WAL + `FTS5 trigram` index across all 6 coding agents.
+
+---
+
+## Key Capabilities
+
+- **Zero External Dependencies**: Runs purely on **Node.js >= 22.15** built-in `node:sqlite`, `FTS5 (trigram)`, and `zlib.zstdDecompressSync`. No `npm install`, no Docker, no Python venv, no vector DB.
+- **6 Coding Agents Built In**:
+  | Agent | Default Log Path | Format & Extras |
+  | :--- | :--- | :--- |
+  | **Claude Code** | `~/.claude/projects/*/*.jsonl` | JSONL + `~/.claude/CLAUDE.md` |
+  | **OpenAI Codex CLI** | `~/.codex/sessions/**/*.jsonl` | JSONL (`response_item` / `event_msg`) + `~/.codex/AGENTS.md` |
+  | **Antigravity** | `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl` | JSONL (`USER_INPUT` / `PLANNER_RESPONSE`) |
+  | **Qoder** | `~/.qoder-cn/projects/*/*.jsonl`, `~/.qoder/projects/*/*.jsonl` | JSONL + `~/.qoder-cn/memory/*.md` |
+  | **DSH** | `~/.dsh/sessions/*/*/session.v4.jsonl.zstd` | Concatenated multi-frame zstd frame-by-frame decoder |
+  | **WorkBuddy** | `~/.workbuddy/projects/*/*.jsonl` | JSONL + `~/.workbuddy/memory/*.md` & `MEMORY.md` |
+- **First-Class CJK + Latin Search**: `>= 3` Unicode code-point terms use `FTS5 trigram` (native Chinese/Japanese/Korean substring matching with zero tokenizer plugins); `1–2` char terms (like `AI`, `DB`, `风控`) automatically fall back to case-insensitive scans; special characters (`foo-bar`, `/api/v1`) are safely quoted.
+- **Obsidian / Markdown Vault Fusion**: Attach multiple vaults with custom folder-prefix rules (`kb-distilled`, `kb-repo-wiki`, etc.), repo alias mapping, automatic stale-file reclamation, and line-range reading via `note_read`.
+- **Near-Real-Time Cross-Tool Sync**: Read queries perform a lock-free freshness check first (`0` write locks on cache hit); when stale (`> 20s`), an atomic cross-process lockfile coordinates a millisecond incremental sync.
 
 ---
 
 ## Quick Start
 
-### Requirements
-- **Node.js >= 22.15.0** (provides native `node:sqlite` + `zlib.zstdDecompressSync`).
+### Prerequisites
+- **Node.js >= 22.15.0** (for native `node:sqlite` and `zlib.zstdDecompressSync`).
 
-### 1. Clone & Verify
+### 1. Clone & Run the Isolated Test Suite
 ```bash
 git clone https://github.com/BigApple12138/local-memory-mcp.git
 cd local-memory-mcp
 npm test
 ```
+> [!NOTE]
+> `npm test` runs in a temporary directory with synthetic fixtures for all 6 agents + a mock Obsidian vault + security tests. It never touches your real data and cleans up automatically.
 
-### 2. Create Your Local Config (Optional)
-Works with zero configuration out of the box (auto-discovers installed agents and stores the DB at `~/.local-memory/memory.db`).
+### 2. Optional: Configure Custom DB Path or Obsidian Vaults
+Works out of the box with **zero configuration** (auto-discovers installed agents, stores DB at `~/.local-memory/memory.db`).
 
-To customize the database path (e.g. put it on another drive) or attach Obsidian/Markdown vaults:
+To place `memory.db` on another drive or index your Obsidian vaults:
 ```bash
 npm run init-config -- ./config.json
-# Edit ./config.json (gitignored — never committed)
+# Edit ./config.json (already gitignored — never committed)
 ```
 
-### 3. Run Initial Sync & Check Status
+### 3. Build Initial Index & Inspect Status
 ```bash
 npm run sync:full
 npm run status
@@ -96,55 +165,12 @@ npm run status
 
 ---
 
-## Configuration (`config.json`)
+## Connect Your Clients
 
-Config lookup order:
-1. `LOCAL_MEMORY_CONFIG` environment variable
-2. `./config.json` in the project directory (gitignored)
-3. `~/.local-memory/config.json`
-4. Built-in defaults
+Replace `/path/to/local-memory-mcp` with your clone path (on Windows, escape backslashes: `D:\\path\\to\\local-memory-mcp\\bin\\cli.mjs`).
 
-See [`config.example.json`](config.example.json) for all fields:
-
-```json
-{
-  "dbPath": "~/.local-memory/memory.db",
-  "syncTtlMs": 20000,
-  "enabledTools": ["claude-code", "codex", "antigravity", "qoder", "dsh", "workbuddy"],
-  "knownRepos": ["my-backend-service", "my-frontend-app"],
-  "repoAliases": { "backend-wiki": "my-backend-service" },
-  "workspaceRoots": ["~/workspace"],
-  "knowledgeBases": [
-    {
-      "path": "~/Documents/ObsidianVault",
-      "defaultSource": "kb-note",
-      "maxChars": 80000,
-      "skipDirs": [".git", ".obsidian", ".trash", "node_modules"],
-      "skipFilenameContains": ["template"],
-      "rules": [
-        { "prefix": "02_Distilled/", "source": "kb-distilled" },
-        { "prefix": "05_Projects/", "source": "kb-repo-wiki" }
-      ]
-    }
-  ]
-}
-```
-
-Environment overrides:
-- `LOCAL_MEMORY_CONFIG` — explicit config file path
-- `LOCAL_MEMORY_DB_PATH` — override SQLite database path
-- `LOCAL_MEMORY_SYNC_TTL_MS` — auto-sync freshness window in ms (default `20000`)
-- `LOCAL_MEMORY_DEBUG=1` — emit sync warnings to `stderr`
-
-Per-agent custom directories can also be overridden under `toolPaths` (keys: `sessionsDir`, `sessionsDirs`, `noteDirs`, `noteFiles` — see [`config.example.json`](config.example.json)).
-
----
-
-## Connecting Your MCP Clients
-
-Replace `/path/to/local-memory-mcp` with your actual clone path (on Windows, use escaped backslashes like `D:\\path\\to\\local-memory-mcp\\bin\\cli.mjs`).
-
-### Claude Code / Antigravity / Qoder / WorkBuddy (JSON `mcpServers`)
+<details open>
+<summary><strong>Claude Code / Qoder / WorkBuddy (JSON <code>mcpServers</code>)</strong></summary>
 
 ```json
 {
@@ -161,9 +187,40 @@ Replace `/path/to/local-memory-mcp` with your actual clone path (on Windows, use
 }
 ```
 
-*(For Antigravity `~/.gemini/config/mcp_config.json`, `"type": "stdio"` can be omitted.)*
+</details>
 
-### DSH (`cordis.patch.yml`)
+<details>
+<summary><strong>Antigravity (<code>~/.gemini/config/mcp_config.json</code>)</strong></summary>
+
+```json
+{
+  "mcpServers": {
+    "local-memory": {
+      "command": "node",
+      "args": [
+        "--no-warnings",
+        "/path/to/local-memory-mcp/bin/cli.mjs"
+      ]
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><strong>OpenAI Codex CLI (<code>~/.codex/config.toml</code>)</strong></summary>
+
+```toml
+[mcp_servers.local-memory]
+command = "node"
+args = ["--no-warnings", "/path/to/local-memory-mcp/bin/cli.mjs"]
+```
+
+</details>
+
+<details>
+<summary><strong>DSH (<code>~/.dsh/profiles/desktop/cordis.patch.yml</code>)</strong></summary>
 
 ```yaml
 - insert:
@@ -178,43 +235,117 @@ Replace `/path/to/local-memory-mcp` with your actual clone path (on Windows, use
           - '/path/to/local-memory-mcp/bin/cli.mjs'
 ```
 
-### Tip: Make Agents Query Automatically (L0 Routing Rule)
+</details>
 
-Add a short instruction to your global agent prompt (`CLAUDE.md`, `GEMINI.md`, `AGENTS.md`, or `USER.md`):
-
-> When a task involves domain concepts, project architecture/pitfalls, or resuming prior work from another coding agent, query `local-memory` first (`notes_search` + `note_read` for knowledge bases; `sessions_list` / `sessions_search` + `sessions_read` for past sessions). If notes conflict with live code, always trust live code.
-
----
-
-## MCP Tools Reference (7 Read-Only Tools)
-
-| Tool | Purpose |
-|---|---|
-| `memory_status` | Show sync status, DB & WAL size, and counts per agent and knowledge-base source |
-| `sessions_list` | List recent sessions across all agents (filter by `tool`, `repo`, `since`, `until`, `keyword`) |
-| `sessions_search` | Full-text search across raw session logs (`FTS5 trigram` + short-term fallback) |
-| `sessions_read` | Read verbatim events by `session_uid` and `from_seq..to_seq` window |
-| `notes_search` | Full-text search across configured Obsidian/Markdown vaults and tool memory notes |
-| `note_read` | Read verbatim line ranges of an indexed Markdown file (sandboxed to configured roots) |
-| `sessions_query` | Run bounded, streaming read-only SQL (`SELECT` / `WITH` / `EXPLAIN` / allowlisted `PRAGMA`) |
+> [!TIP]
+> **Make your agents query `local-memory` automatically (L0 routing rule)**
+>
+> Add these 3 lines to your global `CLAUDE.md`, `GEMINI.md`, `AGENTS.md`, or `USER.md`:
+> ```markdown
+> - When a task involves domain concepts, project architecture/pitfalls, or personal notes, query `local-memory` first (`notes_search` → `note_read`).
+> - When resuming work from another coding agent or checking past decisions/errors, query `local-memory` (`sessions_list` / `sessions_search` → `sessions_read`).
+> - If notes or past logs conflict with current source code, always trust live code and tests.
+> ```
 
 ---
 
-## CLI Commands
+## MCP Tools
 
-```bash
-node --no-warnings bin/cli.mjs                  # Start stdio MCP server
-node --no-warnings bin/cli.mjs sync             # Run incremental sync
-node --no-warnings bin/cli.mjs sync --full      # Full rebuild + stale cleanup
-node --no-warnings bin/cli.mjs status           # Print JSON database summary
-node --no-warnings bin/cli.mjs init-config      # Create starter ~/.local-memory/config.json
-node --no-warnings bin/cli.mjs --version        # Print version
-node --no-warnings bin/cli.mjs --help           # Print CLI usage
-npm test                                        # Run isolated 6-agent + security test suite
+All **7 tools are strictly read-only**:
+
+| Tool | Description | Typical Hop |
+| :--- | :--- | :---: |
+| `memory_status` | Sync health, DB & WAL size, per-agent session/event counts, and KB note counts | Status |
+| `sessions_list` | Browse recent sessions across all 6 agents (`tool`, `repo`, `since`, `until`, `keyword`) | 1-hop |
+| `sessions_search` | Full-text search across raw logs (`FTS5 trigram` + short-term scan) returning snippets & `seq` | 1-hop |
+| `sessions_read` | Read verbatim events from `session_uid` in a bounded `from_seq..to_seq` window (max 200) | 2-hop |
+| `notes_search` | Search configured Obsidian/Markdown vaults & tool memories (`query`, `source`, `repo`) | 1-hop |
+| `note_read` | Read verbatim line ranges of an indexed Markdown note (max 500 lines, sandboxed) | 2-hop |
+| `sessions_query` | Run bounded, streaming read-only SQL (`SELECT`, `WITH`, `EXPLAIN`, allowlisted `PRAGMA`) | Power |
+
+---
+
+## Configuration Reference
+
+Lookup order: `LOCAL_MEMORY_CONFIG` env → `./config.json` (gitignored) → `~/.local-memory/config.json` → zero-config defaults.
+
+<details>
+<summary><strong>Full <code>config.example.json</code> &amp; environment variables</strong></summary>
+
+```json
+{
+  "dbPath": "~/.local-memory/memory.db",
+  "syncTtlMs": 20000,
+  "enabledTools": ["claude-code", "codex", "antigravity", "qoder", "dsh", "workbuddy"],
+  "toolPaths": {
+    "claude-code": { "sessionsDir": "~/.claude/projects" },
+    "qoder": { "sessionsDirs": ["~/.qoder-cn/projects", "~/.qoder/projects"] }
+  },
+  "knownRepos": ["my-backend-service", "my-frontend-app"],
+  "repoAliases": { "backend-wiki": "my-backend-service" },
+  "workspaceRoots": ["~/workspace"],
+  "knowledgeBases": [
+    {
+      "path": "~/Documents/ObsidianVault",
+      "defaultSource": "kb-note",
+      "maxChars": 80000,
+      "skipDirs": [".git", ".obsidian", ".trash", "node_modules", "__pycache__"],
+      "skipFilenameContains": ["template"],
+      "rules": [
+        { "prefix": "02_Distilled/", "source": "kb-distilled" },
+        { "prefix": "05_Projects/", "source": "kb-repo-wiki" }
+      ]
+    }
+  ],
+  "extraNoteDirs": [],
+  "extraNoteFiles": []
+}
 ```
 
+**Environment variable overrides:**
+- `LOCAL_MEMORY_CONFIG` — Explicit path to `config.json`
+- `LOCAL_MEMORY_DB_PATH` — Override SQLite database path
+- `LOCAL_MEMORY_SYNC_TTL_MS` — Auto-sync freshness TTL in ms (default `20000`)
+- `LOCAL_MEMORY_DEBUG=1` — Emit sync diagnostics to `stderr`
+
+**CLI commands:**
+```bash
+node --no-warnings bin/cli.mjs                  # Start stdio MCP server
+node --no-warnings bin/cli.mjs sync             # Incremental sync
+node --no-warnings bin/cli.mjs sync --full      # Full rebuild + stale reclamation
+node --no-warnings bin/cli.mjs status           # Print JSON DB summary
+node --no-warnings bin/cli.mjs init-config      # Create ~/.local-memory/config.json
+node --no-warnings bin/cli.mjs --version        # Print version
+node --no-warnings bin/cli.mjs --help           # Print CLI usage
+```
+
+</details>
+
 ---
 
-## License
+## Security by Default
 
-[MIT](LICENSE)
+| Risk Area | Built-in Defense |
+| :--- | :--- |
+| **SQL Injection / Mutations** | Dedicated `{ readOnly: true }` handle + `PRAGMA query_only = ON` + comment/literal-stripping validator blocking multi-statements, DML/DDL, `PRAGMA` setters, `load_extension`, and `randomblob`/`zeroblob` |
+| **OOM on Large Queries** | `stmt.iterate()` streaming with hard `max_rows <= 200` and `24 KB` response cap (including oversized single-row clipping) |
+| **Arbitrary File Read / Symlinks** | `note_read` enforces `lstat` symlink rejection, `realpath` root-directory allowlist, and a `4 MB` size limit (both on ingest and read) |
+| **Secret Leakage** | Strict `O(n)` linear PEM private-key scanner (zero regex backtracking) + scrubbing for API keys, JWTs, Bearer/Basic headers, URL credentials, and English/Chinese password/token assignments |
+| **Concurrent Multi-Tool Access** | SQLite WAL + `busy_timeout = 8000` + lock-free TTL fast path + token-verified cross-process `.sync.lock` + transient I/O deletion protection |
+
+---
+
+## Roadmap
+
+- [ ] Byte-offset incremental tail reader for multi-MB active session files
+- [ ] Optional adapters for additional editors (Cursor / Windsurf / Cline)
+- [ ] Optional MCP `resources` exposure for pinned L1 vault indexes
+- [ ] Publish to npm for one-line `npx local-memory-mcp` launch
+
+---
+
+## Contributing & License
+
+Issues, new agent log parsers, and PRs are welcome — run `npm test` before submitting.
+
+Released under the [MIT License](LICENSE). If this saved you from repeating yourself across AI coding tools, consider giving it a ⭐!
