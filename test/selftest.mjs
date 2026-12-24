@@ -287,6 +287,8 @@ try {
     assert.notEqual(initBad.result.protocolVersion, '9999-99-99');
     const initOk = await rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {} });
     assert.equal(initOk.result.protocolVersion, '2025-03-26');
+    const pkgVersion = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8')).version;
+    assert.equal(initOk.result.serverInfo.version, pkgVersion, 'MCP serverInfo.version must match package.json');
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
 
     assert.equal((await rpc('tools/call', { name: 'no_such_tool', arguments: {} })).error.code, -32602);

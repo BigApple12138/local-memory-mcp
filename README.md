@@ -11,6 +11,7 @@
 
 <p>
   <a href="https://github.com/BigApple12138/local-memory-mcp/actions/workflows/ci.yml"><img src="https://github.com/BigApple12138/local-memory-mcp/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://www.npmjs.com/package/bitter-memory-mcp"><img src="https://img.shields.io/npm/v/bitter-memory-mcp?style=flat-square&color=cb3837&label=npm" alt="npm version" /></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%3E%3D22.15-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js >= 22.15" /></a>
   <img src="https://img.shields.io/badge/Dependencies-0-10b981?style=flat-square" alt="Zero Dependencies" />
   <img src="https://img.shields.io/badge/Agents-6%20Built--in%20%2B%20Markdown%20KB-6366f1?style=flat-square" alt="6 Agents + Markdown KB" />
@@ -140,7 +141,15 @@ flowchart LR
 ### Prerequisites
 - **Node.js >= 22.15.0** (for native `node:sqlite` and `zlib.zstdDecompressSync`).
 
-### 1. Clone & Run the Isolated Test Suite
+### 1. Run via `npx` (Zero Clone) or Clone from Source
+
+**Option A — Zero-clone via npm** *(published as [`bitter-memory-mcp`](https://www.npmjs.com/package/bitter-memory-mcp), honoring *The Bitter Lesson for Agent Memory*)*:
+```bash
+npx -y bitter-memory-mcp sync --full
+npx -y bitter-memory-mcp status
+```
+
+**Option B — Clone from source & run the isolated test suite**:
 ```bash
 git clone https://github.com/BigApple12138/local-memory-mcp.git
 cd local-memory-mcp
@@ -158,7 +167,7 @@ npm run init-config -- ./config.json
 # Edit ./config.json (already gitignored — never committed)
 ```
 
-### 3. Build Initial Index & Inspect Status
+### 3. Build Initial Index & Inspect Status (if cloned from source)
 ```bash
 npm run sync:full
 npm run status
@@ -168,7 +177,7 @@ npm run status
 
 ## Connect Your Clients
 
-Replace `/path/to/local-memory-mcp` with your clone path (on Windows, escape backslashes: `D:\\path\\to\\local-memory-mcp\\bin\\cli.mjs`).
+The snippets below use **`npx -y bitter-memory-mcp`** (zero clone, auto-fetches from npm; on Windows, use `"command": "npx.cmd"` if your client cannot resolve `npx`). If you prefer running from a local git clone, replace `"command"` / `"args"` with `"node"` and `["--no-warnings", "/path/to/local-memory-mcp/bin/cli.mjs"]` (escape backslashes on Windows).
 
 <details open>
 <summary><strong>Claude Code / Qoder / WorkBuddy (JSON <code>mcpServers</code>)</strong></summary>
@@ -178,10 +187,10 @@ Replace `/path/to/local-memory-mcp` with your clone path (on Windows, escape bac
   "mcpServers": {
     "local-memory": {
       "type": "stdio",
-      "command": "node",
+      "command": "npx",
       "args": [
-        "--no-warnings",
-        "/path/to/local-memory-mcp/bin/cli.mjs"
+        "-y",
+        "bitter-memory-mcp"
       ]
     }
   }
@@ -197,10 +206,10 @@ Replace `/path/to/local-memory-mcp` with your clone path (on Windows, escape bac
 {
   "mcpServers": {
     "local-memory": {
-      "command": "node",
+      "command": "npx",
       "args": [
-        "--no-warnings",
-        "/path/to/local-memory-mcp/bin/cli.mjs"
+        "-y",
+        "bitter-memory-mcp"
       ]
     }
   }
@@ -214,8 +223,8 @@ Replace `/path/to/local-memory-mcp` with your clone path (on Windows, escape bac
 
 ```toml
 [mcp_servers.local-memory]
-command = "node"
-args = ["--no-warnings", "/path/to/local-memory-mcp/bin/cli.mjs"]
+command = "npx"
+args = ["-y", "bitter-memory-mcp"]
 ```
 
 </details>
@@ -230,10 +239,10 @@ args = ["--no-warnings", "/path/to/local-memory-mcp/bin/cli.mjs"]
       config:
         serverName: local-memory
         transport: stdio
-        command: node
+        command: npx
         args:
-          - '--no-warnings'
-          - '/path/to/local-memory-mcp/bin/cli.mjs'
+          - '-y'
+          - 'bitter-memory-mcp'
 ```
 
 </details>
@@ -321,13 +330,13 @@ Optional: to attach a plain Markdown directory (`~/notes` or project `docs/`), o
 
 **CLI commands:**
 ```bash
-node --no-warnings bin/cli.mjs                  # Start stdio MCP server
-node --no-warnings bin/cli.mjs sync             # Incremental sync
-node --no-warnings bin/cli.mjs sync --full      # Full rebuild + stale reclamation
-node --no-warnings bin/cli.mjs status           # Print JSON DB summary
-node --no-warnings bin/cli.mjs init-config      # Create ~/.local-memory/config.json
-node --no-warnings bin/cli.mjs --version        # Print version
-node --no-warnings bin/cli.mjs --help           # Print CLI usage
+npx -y bitter-memory-mcp                  # Start stdio MCP server (or: node --no-warnings bin/cli.mjs)
+npx -y bitter-memory-mcp sync             # Incremental sync
+npx -y bitter-memory-mcp sync --full      # Full rebuild + stale reclamation
+npx -y bitter-memory-mcp status           # Print JSON DB summary
+npx -y bitter-memory-mcp init-config      # Create ~/.local-memory/config.json
+npx -y bitter-memory-mcp --version        # Print version
+npx -y bitter-memory-mcp --help           # Print CLI usage
 ```
 
 </details>
@@ -351,7 +360,7 @@ node --no-warnings bin/cli.mjs --help           # Print CLI usage
 - [x] Byte-offset incremental tail reader for multi-MB active session files (`v0.4.0`)
 - [ ] Optional adapters for additional editors (Cursor / Windsurf / Cline)
 - [ ] Optional MCP `resources` exposure for pinned L1 note indexes
-- [ ] Publish to npm for one-line `npx local-memory-mcp` launch
+- [x] npm package `bitter-memory-mcp` for one-line `npx -y bitter-memory-mcp` launch (`v0.4.1`)
 
 ---
 

@@ -3,14 +3,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, DEFAULT_TOOLS } from './config.mjs';
+import { loadConfig, DEFAULT_TOOLS, PROJECT_ROOT } from './config.mjs';
 import { openReadDb } from './schema.mjs';
 import { syncAll, isSyncFresh, getAllowedNoteRoots } from './ingest.mjs';
 import { MAX_NOTE_FILE_BYTES, redactSecrets, safeSliceStart, normalizeDateBound, normalizePathKey } from './redact.mjs';
 
+const PKG_VERSION = (() => {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8')).version || '0.4.1';
+  } catch {
+    return '0.4.1';
+  }
+})();
+
 const SERVER_INFO = {
   name: 'local-memory-mcp',
-  version: '0.4.0',
+  version: PKG_VERSION,
 };
 
 const SUPPORTED_PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
