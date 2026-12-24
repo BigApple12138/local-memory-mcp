@@ -11,6 +11,7 @@
 
 <p>
   <a href="https://github.com/BigApple12138/local-memory-mcp/actions/workflows/ci.yml"><img src="https://github.com/BigApple12138/local-memory-mcp/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://www.npmjs.com/package/bitter-memory-mcp"><img src="https://img.shields.io/npm/v/bitter-memory-mcp?style=flat-square&color=cb3837&label=npm" alt="npm 版本" /></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%3E%3D22.15-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js >= 22.15" /></a>
   <img src="https://img.shields.io/badge/Dependencies-0-10b981?style=flat-square" alt="零依赖" />
   <img src="https://img.shields.io/badge/Agents-6%20Built--in%20%2B%20Markdown%20KB-6366f1?style=flat-square" alt="6大工具+Markdown知识库" />
@@ -140,7 +141,15 @@ flowchart LR
 ### 环境要求
 - **Node.js >= 22.15.0**（内置 `node:sqlite` 与 `zlib.zstdDecompressSync`）。
 
-### 1. 克隆并跑通全隔离自测
+### 1. 一行 `npx` 零克隆启动，或克隆源码跑自测
+
+**方式 A — npm 零克隆即用**（包名 [`bitter-memory-mcp`](https://www.npmjs.com/package/bitter-memory-mcp)，致敬 *The Bitter Lesson for Agent Memory*）：
+```bash
+npx -y bitter-memory-mcp sync --full
+npx -y bitter-memory-mcp status
+```
+
+**方式 B — 克隆源码并跑通全隔离自测**：
 ```bash
 git clone https://github.com/BigApple12138/local-memory-mcp.git
 cd local-memory-mcp
@@ -154,11 +163,17 @@ npm test
 
 如果想把数据库放到其他磁盘，或按需挂载任意本地 Markdown 文件夹（如项目 `docs/`、普通笔记、Logseq、Obsidian 仓库等）：
 ```bash
-npm run init-config -- ./config.json
-# 编辑 ./config.json（已在 .gitignore 中屏蔽，不会误提交）
-```
+# 推荐 npx 用户使用（任意工作目录都会自动识别）：
+npx -y bitter-memory-mcp init-config
+# 编辑 ~/.local-memory/config.json
 
-### 3. 首次全量入库与核验
+# 若使用源码克隆（生成在仓库根目录，已 gitignore）：
+npm run init-config -- ./config.json
+```
+> [!TIP]
+> 通过 `npx` 运行时，包根目录位于 npm 缓存中，**不会**自动读取当前工作目录下的 `./config.json`（避免误加载不可信仓库配置）。请使用 `~/.local-memory/config.json`，或通过环境变量 `LOCAL_MEMORY_CONFIG=/path/to/config.json` 显式指定。
+
+### 3. 首次全量入库与核验（如使用源码克隆）
 ```bash
 npm run sync:full
 npm run status
@@ -168,7 +183,10 @@ npm run status
 
 ## 客户端接入
 
-将下面路径替换为你的实际克隆目录（Windows 请使用双反斜杠，如 `D:\\path\\to\\local-memory-mcp\\bin\\cli.mjs`）。
+以下配置默认使用 **`npx -y bitter-memory-mcp`**（零克隆、自动拉取 npm 包；Windows 下如客户端无法直接识别 `npx`，请改用 `"command": "npx.cmd"`）。如果想直接跑本地源码克隆，把 `command` / `args` 换成 `"node"` 和 `["--no-warnings", "/path/to/local-memory-mcp/bin/cli.mjs"]`（Windows 路径用双反斜杠）即可。
+
+> [!IMPORTANT]
+> 请务必使用 **`npx -y bitter-memory-mcp`**，**不要**运行 `npx local-memory-mcp` —— npm 上未加作用域的 `local-memory-mcp` 属于另一个无关的第三方包。`package.json` 中的 `local-memory-mcp` 命令别名仅在已本地/全局安装 `bitter-memory-mcp` 后生效。
 
 <details open>
 <summary><strong>Claude Code / Qoder / WorkBuddy（JSON <code>mcpServers</code>）</strong></summary>
@@ -178,10 +196,10 @@ npm run status
   "mcpServers": {
     "local-memory": {
       "type": "stdio",
-      "command": "node",
+      "command": "npx",
       "args": [
-        "--no-warnings",
-        "/path/to/local-memory-mcp/bin/cli.mjs"
+        "-y",
+        "bitter-memory-mcp"
       ]
     }
   }
@@ -197,10 +215,10 @@ npm run status
 {
   "mcpServers": {
     "local-memory": {
-      "command": "node",
+      "command": "npx",
       "args": [
-        "--no-warnings",
-        "/path/to/local-memory-mcp/bin/cli.mjs"
+        "-y",
+        "bitter-memory-mcp"
       ]
     }
   }
@@ -214,8 +232,8 @@ npm run status
 
 ```toml
 [mcp_servers.local-memory]
-command = "node"
-args = ["--no-warnings", "/path/to/local-memory-mcp/bin/cli.mjs"]
+command = "npx"
+args = ["-y", "bitter-memory-mcp"]
 ```
 
 </details>
@@ -230,10 +248,10 @@ args = ["--no-warnings", "/path/to/local-memory-mcp/bin/cli.mjs"]
       config:
         serverName: local-memory
         transport: stdio
-        command: node
+        command: npx
         args:
-          - '--no-warnings'
-          - '/path/to/local-memory-mcp/bin/cli.mjs'
+          - '-y'
+          - 'bitter-memory-mcp'
 ```
 
 </details>
@@ -268,7 +286,7 @@ args = ["--no-warnings", "/path/to/local-memory-mcp/bin/cli.mjs"]
 
 ## 配置与 CLI 参考
 
-配置加载优先级：`LOCAL_MEMORY_CONFIG` 环境变量 → `./config.json`（已 gitignore）→ `~/.local-memory/config.json` → 零配置默认。
+配置加载优先级：`LOCAL_MEMORY_CONFIG` 环境变量 → `<package-root>/config.json`（已 gitignore；仅适用于源码克隆，`npx` 下**不**读调用者当前目录）→ `~/.local-memory/config.json` → 零配置默认。
 
 <details>
 <summary><strong>默认 <code>config.example.json</code>、可选知识库示例与环境变量</strong></summary>
@@ -321,13 +339,13 @@ args = ["--no-warnings", "/path/to/local-memory-mcp/bin/cli.mjs"]
 
 **CLI 命令：**
 ```bash
-node --no-warnings bin/cli.mjs                  # 启动 stdio MCP 服务
-node --no-warnings bin/cli.mjs sync             # 增量同步
-node --no-warnings bin/cli.mjs sync --full      # 全量重建并清理已删文件
-node --no-warnings bin/cli.mjs status           # 查看库状态 JSON
-node --no-warnings bin/cli.mjs init-config      # 生成 ~/.local-memory/config.json
-node --no-warnings bin/cli.mjs --version        # 查看版本
-node --no-warnings bin/cli.mjs --help           # 查看帮助
+npx -y bitter-memory-mcp                  # 启动 stdio MCP 服务（或：node --no-warnings bin/cli.mjs）
+npx -y bitter-memory-mcp sync             # 增量同步
+npx -y bitter-memory-mcp sync --full      # 全量重建并清理已删文件
+npx -y bitter-memory-mcp status           # 查看库状态 JSON
+npx -y bitter-memory-mcp init-config      # 生成 ~/.local-memory/config.json
+npx -y bitter-memory-mcp --version        # 查看版本
+npx -y bitter-memory-mcp --help           # 查看帮助
 ```
 
 </details>
@@ -351,7 +369,7 @@ node --no-warnings bin/cli.mjs --help           # 查看帮助
 - [x] 超大活跃会话文件按字节偏移尾部增量续读（`v0.4.0`）
 - [ ] 更多编辑器/客户端日志适配器（Cursor / Windsurf / Cline 可选插件）
 - [ ] 支持 MCP `resources` 暴露常驻 L1 知识库索引
-- [ ] 发布到 npm，支持一行 `npx local-memory-mcp` 零克隆启动
+- [x] 提供 npm 包 `bitter-memory-mcp`，支持一行 `npx -y bitter-memory-mcp` 零克隆启动（`v0.4.1`）
 
 ---
 

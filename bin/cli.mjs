@@ -10,14 +10,15 @@ const args = process.argv.slice(2);
 const first = args[0] || 'serve';
 
 function printHelp() {
-  console.log(`local-memory-mcp — Zero-dependency local SQLite+FTS5 cross-agent memory & Markdown KB MCP
+  console.log(`bitter-memory-mcp — Zero-dependency local SQLite+FTS5 cross-agent memory & Markdown KB MCP
+(Installed bin alias: local-memory-mcp; always invoke via npx -y bitter-memory-mcp)
 
 Usage:
-  local-memory-mcp [serve]               Start stdio MCP server (default)
-  local-memory-mcp sync [--full]         Run incremental (or full) ingestion
-  local-memory-mcp status                Print indexed session/event/note statistics
-  local-memory-mcp init-config [path]    Create a starter config.json (default: ~/.local-memory/config.json)
-  local-memory-mcp --help                Show this help
+  bitter-memory-mcp [serve]               Start stdio MCP server (default)
+  bitter-memory-mcp sync [--full]         Run incremental (or full) ingestion
+  bitter-memory-mcp status                Print indexed session/event/note statistics
+  bitter-memory-mcp init-config [path]    Create a starter config.json (default: ~/.local-memory/config.json)
+  bitter-memory-mcp --help                Show this help
 
 Environment variables:
   LOCAL_MEMORY_CONFIG       Explicit path to config.json
