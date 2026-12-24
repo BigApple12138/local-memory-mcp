@@ -10,7 +10,8 @@ const args = process.argv.slice(2);
 const first = args[0] || 'serve';
 
 function printHelp() {
-  console.log(`bitter-memory-mcp (local-memory-mcp) — Zero-dependency local SQLite+FTS5 cross-agent memory & Markdown KB MCP
+  console.log(`bitter-memory-mcp — Zero-dependency local SQLite+FTS5 cross-agent memory & Markdown KB MCP
+(Installed bin alias: local-memory-mcp; always invoke via npx -y bitter-memory-mcp)
 
 Usage:
   bitter-memory-mcp [serve]               Start stdio MCP server (default)

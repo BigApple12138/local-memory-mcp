@@ -163,9 +163,15 @@ npm test
 
 如果想把数据库放到其他磁盘，或按需挂载任意本地 Markdown 文件夹（如项目 `docs/`、普通笔记、Logseq、Obsidian 仓库等）：
 ```bash
+# 推荐 npx 用户使用（任意工作目录都会自动识别）：
+npx -y bitter-memory-mcp init-config
+# 编辑 ~/.local-memory/config.json
+
+# 若使用源码克隆（生成在仓库根目录，已 gitignore）：
 npm run init-config -- ./config.json
-# 编辑 ./config.json（已在 .gitignore 中屏蔽，不会误提交）
 ```
+> [!TIP]
+> 通过 `npx` 运行时，包根目录位于 npm 缓存中，**不会**自动读取当前工作目录下的 `./config.json`（避免误加载不可信仓库配置）。请使用 `~/.local-memory/config.json`，或通过环境变量 `LOCAL_MEMORY_CONFIG=/path/to/config.json` 显式指定。
 
 ### 3. 首次全量入库与核验（如使用源码克隆）
 ```bash
@@ -178,6 +184,9 @@ npm run status
 ## 客户端接入
 
 以下配置默认使用 **`npx -y bitter-memory-mcp`**（零克隆、自动拉取 npm 包；Windows 下如客户端无法直接识别 `npx`，请改用 `"command": "npx.cmd"`）。如果想直接跑本地源码克隆，把 `command` / `args` 换成 `"node"` 和 `["--no-warnings", "/path/to/local-memory-mcp/bin/cli.mjs"]`（Windows 路径用双反斜杠）即可。
+
+> [!IMPORTANT]
+> 请务必使用 **`npx -y bitter-memory-mcp`**，**不要**运行 `npx local-memory-mcp` —— npm 上未加作用域的 `local-memory-mcp` 属于另一个无关的第三方包。`package.json` 中的 `local-memory-mcp` 命令别名仅在已本地/全局安装 `bitter-memory-mcp` 后生效。
 
 <details open>
 <summary><strong>Claude Code / Qoder / WorkBuddy（JSON <code>mcpServers</code>）</strong></summary>
@@ -277,7 +286,7 @@ args = ["-y", "bitter-memory-mcp"]
 
 ## 配置与 CLI 参考
 
-配置加载优先级：`LOCAL_MEMORY_CONFIG` 环境变量 → `./config.json`（已 gitignore）→ `~/.local-memory/config.json` → 零配置默认。
+配置加载优先级：`LOCAL_MEMORY_CONFIG` 环境变量 → `<package-root>/config.json`（已 gitignore；仅适用于源码克隆，`npx` 下**不**读调用者当前目录）→ `~/.local-memory/config.json` → 零配置默认。
 
 <details>
 <summary><strong>默认 <code>config.example.json</code>、可选知识库示例与环境变量</strong></summary>

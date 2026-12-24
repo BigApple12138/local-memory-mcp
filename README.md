@@ -163,9 +163,15 @@ Works out of the box with **zero configuration** and **no Obsidian required** (a
 
 To place `memory.db` on another drive or attach local Markdown folders (project `docs/`, plain notes, Logseq, Obsidian vaults, etc.):
 ```bash
+# Recommended for npx users (discovered automatically from any directory):
+npx -y bitter-memory-mcp init-config
+# Edit ~/.local-memory/config.json
+
+# Or when cloned from source (stored in the repo root, gitignored):
 npm run init-config -- ./config.json
-# Edit ./config.json (already gitignored — never committed)
 ```
+> [!TIP]
+> When running via `npx`, the package root points to npm's cache — a `./config.json` in your current working directory is **not** read automatically (to avoid untrusted per-repo configs). Use `~/.local-memory/config.json` or set `LOCAL_MEMORY_CONFIG=/path/to/config.json`.
 
 ### 3. Build Initial Index & Inspect Status (if cloned from source)
 ```bash
@@ -178,6 +184,9 @@ npm run status
 ## Connect Your Clients
 
 The snippets below use **`npx -y bitter-memory-mcp`** (zero clone, auto-fetches from npm; on Windows, use `"command": "npx.cmd"` if your client cannot resolve `npx`). If you prefer running from a local git clone, replace `"command"` / `"args"` with `"node"` and `["--no-warnings", "/path/to/local-memory-mcp/bin/cli.mjs"]` (escape backslashes on Windows).
+
+> [!IMPORTANT]
+> Always invoke **`npx -y bitter-memory-mcp`**, not `npx local-memory-mcp` — unscoped `local-memory-mcp` on npm belongs to a different, unrelated package. The `local-memory-mcp` binary alias inside `package.json` only applies after `bitter-memory-mcp` is already installed locally/globally.
 
 <details open>
 <summary><strong>Claude Code / Qoder / WorkBuddy (JSON <code>mcpServers</code>)</strong></summary>
@@ -277,7 +286,7 @@ All **7 tools are strictly read-only**:
 
 ## Configuration Reference
 
-Lookup order: `LOCAL_MEMORY_CONFIG` env → `./config.json` (gitignored) → `~/.local-memory/config.json` → zero-config defaults.
+Lookup order: `LOCAL_MEMORY_CONFIG` env → `<package-root>/config.json` (gitignored; only applies to source clones, **not** the caller's `cwd` under `npx`) → `~/.local-memory/config.json` → zero-config defaults.
 
 <details>
 <summary><strong>Starter <code>config.example.json</code>, optional KB example &amp; environment variables</strong></summary>
