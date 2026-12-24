@@ -12,6 +12,7 @@
 <p>
   <a href="https://github.com/BigApple12138/local-memory-mcp/actions/workflows/ci.yml"><img src="https://github.com/BigApple12138/local-memory-mcp/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://www.npmjs.com/package/bitter-memory-mcp"><img src="https://img.shields.io/npm/v/bitter-memory-mcp?style=flat-square&color=cb3837&label=npm" alt="npm version" /></a>
+  <a href="https://glama.ai/mcp/servers/BigApple12138/local-memory-mcp"><img src="https://glama.ai/mcp/servers/BigApple12138/local-memory-mcp/badges/score.svg" alt="Glama MCP server" /></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%3E%3D22.15-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js >= 22.15" /></a>
   <img src="https://img.shields.io/badge/Dependencies-0-10b981?style=flat-square" alt="Zero Dependencies" />
   <img src="https://img.shields.io/badge/Agents-6%20Built--in%20%2B%20Markdown%20KB-6366f1?style=flat-square" alt="6 Agents + Markdown KB" />
@@ -370,6 +371,13 @@ npx -y bitter-memory-mcp --help           # Print CLI usage
 - [ ] Optional adapters for additional editors (Cursor / Windsurf / Cline)
 - [ ] Optional MCP `resources` exposure for pinned L1 note indexes
 - [x] npm package `bitter-memory-mcp` for one-line `npx -y bitter-memory-mcp` launch (`v0.4.1`)
+
+<details>
+<summary><strong>Explore on Glama MCP Directory</strong></summary>
+
+Browse this server's tool definitions, check its quality score, or try it in [MCP Inspector](https://glama.ai/mcp/inspector) via its listing on [Glama (`BigApple12138/local-memory-mcp`)](https://glama.ai/mcp/servers/BigApple12138/local-memory-mcp).
+
+</details>
 
 ---
 

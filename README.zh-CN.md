@@ -12,6 +12,7 @@
 <p>
   <a href="https://github.com/BigApple12138/local-memory-mcp/actions/workflows/ci.yml"><img src="https://github.com/BigApple12138/local-memory-mcp/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://www.npmjs.com/package/bitter-memory-mcp"><img src="https://img.shields.io/npm/v/bitter-memory-mcp?style=flat-square&color=cb3837&label=npm" alt="npm 版本" /></a>
+  <a href="https://glama.ai/mcp/servers/BigApple12138/local-memory-mcp"><img src="https://glama.ai/mcp/servers/BigApple12138/local-memory-mcp/badges/score.svg" alt="Glama MCP 服务" /></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%3E%3D22.15-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js >= 22.15" /></a>
   <img src="https://img.shields.io/badge/Dependencies-0-10b981?style=flat-square" alt="零依赖" />
   <img src="https://img.shields.io/badge/Agents-6%20Built--in%20%2B%20Markdown%20KB-6366f1?style=flat-square" alt="6大工具+Markdown知识库" />
@@ -370,6 +371,13 @@ npx -y bitter-memory-mcp --help           # 查看帮助
 - [ ] 更多编辑器/客户端日志适配器（Cursor / Windsurf / Cline 可选插件）
 - [ ] 支持 MCP `resources` 暴露常驻 L1 知识库索引
 - [x] 提供 npm 包 `bitter-memory-mcp`，支持一行 `npx -y bitter-memory-mcp` 零克隆启动（`v0.4.1`）
+
+<details>
+<summary><strong>在 Glama MCP 目录查看与试用</strong></summary>
+
+可在 [Glama（`BigApple12138/local-memory-mcp`）](https://glama.ai/mcp/servers/BigApple12138/local-memory-mcp) 浏览工具定义与质量评分，或通过 [MCP Inspector](https://glama.ai/mcp/inspector) 在线试用。
+
+</details>
 
 ---
 
