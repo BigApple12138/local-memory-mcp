@@ -383,6 +383,7 @@ npx -y bitter-memory-mcp --help           # 查看帮助
 - [x] `sessions_list` 游标分页 + `notes_search` 返回 `note_uid` / `match_line` 引用定位（`v0.5.0`）
 - [x] `doctor` CLI 体检命令（`v0.5.0`）
 - [x] 可选严格仓库隔离模式：`defaultRepo` 钉死 + `cross_repo` 显式放行（`v0.6.0`）
+- [x] Cursor（VS Code 存储）适配器，真实 `cursorDiskKV`/`bubbleId` 解析（`v0.6.0`）
 
 <details>
 <summary><strong>在 MCP 目录查看与试用（Glama / M8ven / mcpservers.org）</strong></summary>
