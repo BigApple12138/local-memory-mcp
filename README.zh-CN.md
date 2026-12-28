@@ -339,7 +339,7 @@ args = ["-y", "bitter-memory-mcp"]
 - `LOCAL_MEMORY_SYNC_TTL_MS`：自动增量刷新 TTL（默认 `20000` 毫秒）
 - `LOCAL_MEMORY_DEBUG=1`：向 `stderr` 输出同步诊断告警
 - `LOCAL_MEMORY_STRICT_REPO=1`：可选开启多项目硬隔离模式（默认关闭；强制要求 `repo` 或 `LOCAL_MEMORY_DEFAULT_REPO`，拦截跨项目读取除非显式传 `cross_repo: true`，且默认禁用 `sessions_query`）
-- `LOCAL_MEMORY_DEFAULT_REPO`：为当前 MCP 实例绑定默认项目名（自动按 `repoAliases` 归一化；也可在 `config.json` 中配置 `defaultRepo`）
+- `LOCAL_MEMORY_DEFAULT_REPO`：严格模式下把当前 MCP 实例钉死在指定项目（自动按 `repoAliases` 归一化；也可在 `config.json` 中配置 `defaultRepo`）。配置后除非显式传 `cross_repo: true`，否则拒绝用 `repo` 参数切到其他项目
 - `LOCAL_MEMORY_ALLOW_QUERY_IN_STRICT_REPO=1`：严格隔离模式下显式放行 `sessions_query`（默认关闭）
 
 **CLI 命令：**

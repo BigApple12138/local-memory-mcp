@@ -702,6 +702,14 @@ try {
       assert.equal(ssBlocked.data.count, 0, 'Strict sessions_search must not leak web-console sessions');
       const ssCross = parseTool(await srpc('tools/call', { name: 'sessions_search', arguments: { query: '虚拟滚动', cross_repo: true } }));
       assert.ok(ssCross.data.count >= 2 && ssCross.data.hits.every((h) => h.repo === 'web-console'), 'Explicit cross_repo=true must allow cross-project search');
+      // defaultRepo pins the instance: explicit repo overrides are rejected unless cross_repo=true (aliases of the pinned repo still work)
+      const ssPinnedRepo = parseTool(await srpc('tools/call', { name: 'sessions_search', arguments: { query: '虚拟滚动', repo: 'web-console' } }));
+      assert.equal(ssPinnedRepo.isError, true, 'Explicit repo override must be rejected when defaultRepo pins strict mode');
+      assert.match(ssPinnedRepo.raw, /pinned to \"payments-api\"/i);
+      const slPinnedRepo = parseTool(await srpc('tools/call', { name: 'sessions_list', arguments: { repo: 'web-console' } }));
+      assert.equal(slPinnedRepo.isError, true, 'sessions_list must also reject repo overrides');
+      const ssSameAliasRepo = parseTool(await srpc('tools/call', { name: 'sessions_search', arguments: { query: '灰度发布', repo: 'pay-wiki' } }));
+      assert.equal(ssSameAliasRepo.isError, false, 'Alias resolving to the pinned repo must be accepted');
 
       // notes_search includes active repo + global by default, excludes other repos
       const nsDef = parseTool(await srpc('tools/call', { name: 'notes_search', arguments: { query: '超时重试' } }));

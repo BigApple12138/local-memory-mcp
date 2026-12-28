@@ -94,12 +94,20 @@ function resolveRepoScope(args = {}, cfg, toolName) {
 
   if (strict) {
     if (crossRepo) return { strict: true, crossRepo: true, repo: explicitRepo };
-    if (!effectiveRepo) {
+    if (defaultRepo) {
+      if (explicitRepo && explicitRepo.toLowerCase() !== defaultRepo.toLowerCase()) {
+        throw new Error(
+          `Strict repo mode is pinned to "${defaultRepo}" for ${toolName}: refusing repo "${explicitRepo}". Pass cross_repo=true to override.`
+        );
+      }
+      return { strict: true, crossRepo: false, repo: defaultRepo };
+    }
+    if (!explicitRepo) {
       throw new Error(
         `Strict repo mode is enabled for ${toolName}: pass "repo", configure LOCAL_MEMORY_DEFAULT_REPO / defaultRepo, or explicitly pass cross_repo=true.`
       );
     }
-    return { strict: true, crossRepo: false, repo: effectiveRepo };
+    return { strict: true, crossRepo: false, repo: explicitRepo };
   }
   return { strict: false, crossRepo, repo: crossRepo ? explicitRepo : effectiveRepo };
 }
