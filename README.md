@@ -339,7 +339,7 @@ Optional: to attach a plain Markdown directory (`~/notes` or project `docs/`), o
 - `LOCAL_MEMORY_SYNC_TTL_MS` — Auto-sync freshness TTL in ms (default `20000`)
 - `LOCAL_MEMORY_DEBUG=1` — Emit sync diagnostics to `stderr`
 - `LOCAL_MEMORY_STRICT_REPO=1` — Opt-in strict multi-repo isolation (default `false`; requires `repo` or `LOCAL_MEMORY_DEFAULT_REPO`, blocks cross-repo reads unless `cross_repo: true`, and disables `sessions_query` by default)
-- `LOCAL_MEMORY_DEFAULT_REPO` — Default repository scope for this server instance (normalized via `repoAliases`; also configurable as `defaultRepo` in `config.json`)
+- `LOCAL_MEMORY_DEFAULT_REPO` — Pin this server instance to one repository in strict mode (normalized via `repoAliases`; also configurable as `defaultRepo` in `config.json`). When set, explicit `repo` overrides are rejected unless `cross_repo: true` is passed.
 - `LOCAL_MEMORY_ALLOW_QUERY_IN_STRICT_REPO=1` — Re-enable `sessions_query` when strict repo mode is active (default `false`)
 
 **CLI commands:**
