@@ -3,7 +3,7 @@
   "name": "io.github.BigApple12138/local-memory-mcp",
   "title": "Local Memory MCP",
   "description": "Search local AI coding-agent sessions (6 agents) and Markdown KBs via zero-dependency SQLite FTS5.",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "websiteUrl": "https://github.com/BigApple12138/local-memory-mcp#readme",
   "repository": {
     "url": "https://github.com/BigApple12138/local-memory-mcp",
@@ -14,7 +14,7 @@
     {
       "registryType": "npm",
       "identifier": "bitter-memory-mcp",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
