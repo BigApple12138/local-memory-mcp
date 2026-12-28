@@ -340,6 +340,9 @@ args = ["-y", "bitter-memory-mcp"]
 - `LOCAL_MEMORY_DB_PATH`：覆盖 SQLite 数据库路径
 - `LOCAL_MEMORY_SYNC_TTL_MS`：自动增量刷新 TTL（默认 `20000` 毫秒）
 - `LOCAL_MEMORY_DEBUG=1`：向 `stderr` 输出同步诊断告警
+- `LOCAL_MEMORY_STRICT_REPO=1`：可选开启多项目硬隔离模式（默认关闭；强制要求 `repo` 或 `LOCAL_MEMORY_DEFAULT_REPO`，拦截跨项目读取除非显式传 `cross_repo: true`，且默认禁用 `sessions_query`）
+- `LOCAL_MEMORY_DEFAULT_REPO`：严格模式下把当前 MCP 实例钉死在指定项目（自动按 `repoAliases` 归一化；也可在 `config.json` 中配置 `defaultRepo`）。配置后除非显式传 `cross_repo: true`，否则拒绝用 `repo` 参数切到其他项目
+- `LOCAL_MEMORY_ALLOW_QUERY_IN_STRICT_REPO=1`：严格隔离模式下显式放行 `sessions_query`（默认关闭）
 
 **CLI 命令：**
 ```bash
@@ -379,6 +382,7 @@ npx -y bitter-memory-mcp --help           # 查看帮助
 - [x] 1~2 字短词检索改为紧凑 FTS5 单字+双字索引（`v0.5.0`）
 - [x] `sessions_list` 游标分页 + `notes_search` 返回 `note_uid` / `match_line` 引用定位（`v0.5.0`）
 - [x] `doctor` CLI 体检命令（`v0.5.0`）
+- [x] 可选严格仓库隔离模式：`defaultRepo` 钉死 + `cross_repo` 显式放行（`v0.6.0`）
 
 <details>
 <summary><strong>在 MCP 目录查看与试用（Glama / M8ven / mcpservers.org）</strong></summary>

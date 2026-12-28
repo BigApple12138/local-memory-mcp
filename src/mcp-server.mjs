@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, DEFAULT_TOOLS, PROJECT_ROOT } from './config.mjs';
+import { loadConfig, DEFAULT_TOOLS, PROJECT_ROOT, normalizeRepoName } from './config.mjs';
 import { openReadDb } from './schema.mjs';
 import { syncAll, isSyncFresh, getAllowedNoteRoots } from './ingest.mjs';
 import { MAX_NOTE_FILE_BYTES, redactSecrets, safeSliceStart, normalizeDateBound, normalizePathKey } from './redact.mjs';
@@ -11,9 +11,9 @@ import { shortTermToken, SHORT_INDEX_VERSION } from './short-index.mjs';
 
 const PKG_VERSION = (() => {
   try {
-    return JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8')).version || '0.5.0';
+    return JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8')).version || '0.6.0';
   } catch {
-    return '0.5.0';
+    return '0.6.0';
   }
 })();
 
@@ -67,6 +67,49 @@ function validateSource(val) {
     throw new Error(`Invalid source="${val}": must match ${SOURCE_SLUG_RE}`);
   }
   return v;
+}
+
+function parseBoolArg(val, defaultVal = false) {
+  if (val === undefined || val === null || val === '') return defaultVal;
+  if (typeof val === 'boolean') return val;
+  const v = String(val).trim().toLowerCase();
+  if (v === 'true' || v === '1') return true;
+  if (v === 'false' || v === '0') return false;
+  return defaultVal;
+}
+
+function isGlobalNoteRepo(repoVal) {
+  const r = String(repoVal || '').trim().toLowerCase();
+  return !r || r === 'global';
+}
+
+function resolveRepoScope(args = {}, cfg, toolName) {
+  const strict = Boolean(cfg.strictRepo);
+  const crossRepo = parseBoolArg(args.cross_repo, false);
+  const explicitRepo = args.repo !== undefined && args.repo !== null
+    ? normalizeRepoName(String(args.repo), cfg.repoAliases)
+    : '';
+  const defaultRepo = cfg.defaultRepo || '';
+  const effectiveRepo = explicitRepo || defaultRepo;
+
+  if (strict) {
+    if (crossRepo) return { strict: true, crossRepo: true, repo: explicitRepo };
+    if (defaultRepo) {
+      if (explicitRepo && explicitRepo.toLowerCase() !== defaultRepo.toLowerCase()) {
+        throw new Error(
+          `Strict repo mode is pinned to "${defaultRepo}" for ${toolName}: refusing repo "${explicitRepo}". Pass cross_repo=true to override.`
+        );
+      }
+      return { strict: true, crossRepo: false, repo: defaultRepo };
+    }
+    if (!explicitRepo) {
+      throw new Error(
+        `Strict repo mode is enabled for ${toolName}: pass "repo", configure LOCAL_MEMORY_DEFAULT_REPO / defaultRepo, or explicitly pass cross_repo=true.`
+      );
+    }
+    return { strict: true, crossRepo: false, repo: explicitRepo };
+  }
+  return { strict: false, crossRepo, repo: crossRepo ? explicitRepo : effectiveRepo };
 }
 
 function ensureSynced(cfg, force = false) {
@@ -224,6 +267,8 @@ export function getStatus(cfg = loadConfig(), { forceSync = false } = {}) {
     return {
       config_path: cfg.configPath || '(defaults)',
       db_path: cfg.dbPath,
+      strict_repo: Boolean(cfg.strictRepo),
+      default_repo: cfg.defaultRepo || '',
       db_size_mb: Number((mainBytes / (1024 * 1024)).toFixed(2)),
       wal_size_mb: Number((walBytes / (1024 * 1024)).toFixed(2)),
       last_sync_iso: lastSync,
@@ -242,6 +287,7 @@ function toolMemoryStatus(args = {}, cfg) {
 }
 
 function toolSessionsList(args = {}, cfg) {
+  const scope = resolveRepoScope(args, cfg, 'sessions_list');
   const syncRes = ensureSynced(cfg, false);
   const limit = toInt(args.limit, 20, 1, 100);
   const tool = validateEnum('tool', args.tool, VALID_TOOLS);
@@ -249,7 +295,13 @@ function toolSessionsList(args = {}, cfg) {
   const params = [];
 
   if (tool) { where.push('tool = ?'); params.push(tool); }
-  if (args.repo) { where.push('repo LIKE ?'); params.push(`%${String(args.repo)}%`); }
+  if (scope.strict && !scope.crossRepo) {
+    where.push('lower(repo) = lower(?)');
+    params.push(scope.repo);
+  } else if (scope.repo) {
+    where.push('repo LIKE ?');
+    params.push(`%${scope.repo}%`);
+  }
   if (args.since) {
     const s = normalizeDateBound(String(args.since), false);
     if (!s) throw new Error(`Invalid since timestamp: ${args.since}`);
@@ -301,6 +353,7 @@ function toolSessionsList(args = {}, cfg) {
 }
 
 function toolSessionsSearch(args = {}, cfg) {
+  const scope = resolveRepoScope(args, cfg, 'sessions_search');
   const syncRes = ensureSynced(cfg, false);
   const terms = parseQueryTerms(args.query);
   if (!terms.length) throw new Error('query is required and must be non-empty');
@@ -316,7 +369,13 @@ function toolSessionsSearch(args = {}, cfg) {
   const baseParams = [];
 
   if (tool) { baseWhere.push('s.tool = ?'); baseParams.push(tool); }
-  if (args.repo) { baseWhere.push('s.repo LIKE ?'); baseParams.push(`%${String(args.repo)}%`); }
+  if (scope.strict && !scope.crossRepo) {
+    baseWhere.push('lower(s.repo) = lower(?)');
+    baseParams.push(scope.repo);
+  } else if (scope.repo) {
+    baseWhere.push('s.repo LIKE ?');
+    baseParams.push(`%${scope.repo}%`);
+  }
   if (args.since) {
     const s = normalizeDateBound(String(args.since), false);
     if (!s) throw new Error(`Invalid since timestamp: ${args.since}`);
@@ -476,6 +535,7 @@ function toolSessionsSearch(args = {}, cfg) {
 }
 
 function toolSessionsRead(args = {}, cfg) {
+  const scope = resolveRepoScope(args, cfg, 'sessions_read');
   ensureSynced(cfg, false);
   const sessionUid = String(args.session_uid || '').trim();
   if (!sessionUid) throw new Error('session_uid is required');
@@ -492,6 +552,14 @@ function toolSessionsRead(args = {}, cfg) {
       FROM sessions WHERE session_uid = ?
     `).get(sessionUid);
     if (!session) throw new Error(`Session not found: ${sessionUid}`);
+    if (scope.strict && !scope.crossRepo) {
+      const sessRepo = String(session.repo || '').trim().toLowerCase();
+      if (sessRepo !== scope.repo.toLowerCase()) {
+        throw new Error(
+          `Access denied in strict repo mode: session "${sessionUid}" belongs to repo "${session.repo || '(none)'}", active repo is "${scope.repo}". Pass cross_repo=true to override.`
+        );
+      }
+    }
 
     const rows = db.prepare(`
       SELECT seq, role, event_type, created_at, content, tool_names, files_touched
@@ -529,6 +597,8 @@ function toolSessionsRead(args = {}, cfg) {
 }
 
 function toolNotesSearch(args = {}, cfg) {
+  const scope = resolveRepoScope(args, cfg, 'notes_search');
+  const includeGlobal = parseBoolArg(args.include_global, true);
   const syncRes = ensureSynced(cfg, false);
   const limit = toInt(args.limit, 15, 1, 50);
   const source = validateSource(args.source);
@@ -539,7 +609,18 @@ function toolNotesSearch(args = {}, cfg) {
   const baseWhere = [];
   const baseParams = [];
   if (source) { baseWhere.push('n.source = ?'); baseParams.push(source); }
-  if (args.repo) { baseWhere.push('n.repo LIKE ?'); baseParams.push(`%${String(args.repo)}%`); }
+  if (scope.strict && !scope.crossRepo) {
+    if (includeGlobal) {
+      baseWhere.push("(lower(n.repo) = lower(?) OR n.repo = '' OR lower(n.repo) = 'global')");
+      baseParams.push(scope.repo);
+    } else {
+      baseWhere.push('lower(n.repo) = lower(?)');
+      baseParams.push(scope.repo);
+    }
+  } else if (scope.repo) {
+    baseWhere.push('n.repo LIKE ?');
+    baseParams.push(`%${scope.repo}%`);
+  }
 
   const db = openReadDb(cfg.dbPath);
   try {
@@ -663,6 +744,7 @@ function toolNotesSearch(args = {}, cfg) {
 }
 
 function toolNoteRead(args = {}, cfg) {
+  const scope = resolveRepoScope(args, cfg, 'note_read');
   ensureSynced(cfg, false);
   const filePath = String(args.file_path || '').trim();
   if (!filePath) throw new Error('file_path is required');
@@ -682,6 +764,14 @@ function toolNoteRead(args = {}, cfg) {
   }
   if (!meta) {
     throw new Error(`Note not found in indexed knowledge base: ${filePath}. Call notes_search first to get an indexed file_path.`);
+  }
+  if (scope.strict && !scope.crossRepo) {
+    const noteRepo = String(meta.repo || '').trim().toLowerCase();
+    if (!isGlobalNoteRepo(noteRepo) && noteRepo !== scope.repo.toLowerCase()) {
+      throw new Error(
+        `Access denied in strict repo mode: note "${meta.file_path}" belongs to repo "${meta.repo}", active repo is "${scope.repo}". Pass cross_repo=true to override.`
+      );
+    }
   }
 
   let lst;
@@ -798,6 +888,11 @@ function validateReadOnlySql(sql) {
 }
 
 function toolSessionsQuery(args = {}, cfg) {
+  if (cfg.strictRepo && !cfg.allowQueryInStrictRepo) {
+    throw new Error(
+      'sessions_query is disabled in strict repo mode to prevent bypassing repo isolation. Set LOCAL_MEMORY_ALLOW_QUERY_IN_STRICT_REPO=1 (or allowQueryInStrictRepo: true) to opt in.'
+    );
+  }
   ensureSynced(cfg, false);
   const sql = String(args.sql || '').trim();
   if (!sql) throw new Error('sql is required');
@@ -865,7 +960,8 @@ const TOOLS = [
       type: 'object',
       properties: {
         tool: { type: 'string', enum: DEFAULT_TOOLS, description: 'Filter by coding agent.' },
-        repo: { type: 'string', description: 'Filter by repository name substring.' },
+        repo: { type: 'string', description: 'Filter by repository name (exact case-insensitive match when strict repo mode is enabled; substring otherwise).' },
+        cross_repo: { type: 'boolean', description: 'Explicitly allow listing sessions across all repositories when strict repo mode is enabled.' },
         since: { type: 'string', description: 'ISO timestamp or YYYY-MM-DD lower bound.' },
         until: { type: 'string', description: 'ISO timestamp or YYYY-MM-DD upper bound (inclusive of the full day).' },
         keyword: { type: 'string', description: 'Filter titles/previews/cwd by substring.' },
@@ -884,7 +980,8 @@ const TOOLS = [
       properties: {
         query: { type: 'string', description: 'Search keywords (space-separated AND terms, CJK or English).' },
         tool: { type: 'string', enum: DEFAULT_TOOLS, description: 'Filter by coding agent.' },
-        repo: { type: 'string', description: 'Filter by repo substring.' },
+        repo: { type: 'string', description: 'Filter by repository name (exact case-insensitive match when strict repo mode is enabled; substring otherwise).' },
+        cross_repo: { type: 'boolean', description: 'Explicitly allow searching across all repositories when strict repo mode is enabled.' },
         since: { type: 'string', description: 'ISO timestamp or YYYY-MM-DD lower bound.' },
         role: { type: 'string', enum: ['user', 'assistant', 'tool', 'summary'], description: 'Filter by event role.' },
         limit: { type: 'integer', description: 'Max hits (default 15, max 50).' },
@@ -900,6 +997,8 @@ const TOOLS = [
       required: ['session_uid'],
       properties: {
         session_uid: { type: 'string', description: 'Exact session_uid returned by sessions_list or sessions_search.' },
+        repo: { type: 'string', description: 'Active repository name when strict repo mode is enabled without LOCAL_MEMORY_DEFAULT_REPO.' },
+        cross_repo: { type: 'boolean', description: 'Explicitly allow reading a session from another repository when strict repo mode is enabled.' },
         from_seq: { type: 'integer', description: 'Start event seq (1-based, default 1).' },
         to_seq: { type: 'integer', description: 'End event seq inclusive (default from_seq + 19, max window 200).' },
         max_chars: { type: 'integer', description: 'Max total characters to return (default 16000, max 40000).' },
@@ -915,7 +1014,9 @@ const TOOLS = [
       properties: {
         query: { type: 'string', description: 'Optional keywords (space-separated AND terms; omit to list latest notes).' },
         source: { type: 'string', description: 'Optional source tag filter configured in config.json (e.g. kb-distilled, kb-repo-wiki, qoder-memory).' },
-        repo: { type: 'string', description: 'Filter by repo substring.' },
+        repo: { type: 'string', description: 'Filter by repository name (exact case-insensitive match when strict repo mode is enabled; substring otherwise).' },
+        include_global: { type: 'boolean', description: 'In strict repo mode, also include unscoped/global knowledge-base notes (default true).' },
+        cross_repo: { type: 'boolean', description: 'Explicitly allow searching notes across all repositories when strict repo mode is enabled.' },
         limit: { type: 'integer', description: 'Max notes (default 15, max 50).' },
       },
     },
@@ -929,6 +1030,8 @@ const TOOLS = [
       required: ['file_path'],
       properties: {
         file_path: { type: 'string', description: 'Exact file_path returned by notes_search.' },
+        repo: { type: 'string', description: 'Active repository name when strict repo mode is enabled without LOCAL_MEMORY_DEFAULT_REPO.' },
+        cross_repo: { type: 'boolean', description: 'Explicitly allow reading a note belonging to another repository when strict repo mode is enabled.' },
         start_line: { type: 'integer', description: '1-based start line (default 1).' },
         end_line: { type: 'integer', description: '1-based end line inclusive (default start_line + 199, max window 500).' },
         max_chars: { type: 'integer', description: 'Max characters to return (default 20000, max 40000).' },

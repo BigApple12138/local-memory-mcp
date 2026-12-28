@@ -340,6 +340,9 @@ Optional: to attach a plain Markdown directory (`~/notes` or project `docs/`), o
 - `LOCAL_MEMORY_DB_PATH` — Override SQLite database path
 - `LOCAL_MEMORY_SYNC_TTL_MS` — Auto-sync freshness TTL in ms (default `20000`)
 - `LOCAL_MEMORY_DEBUG=1` — Emit sync diagnostics to `stderr`
+- `LOCAL_MEMORY_STRICT_REPO=1` — Opt-in strict multi-repo isolation (default `false`; requires `repo` or `LOCAL_MEMORY_DEFAULT_REPO`, blocks cross-repo reads unless `cross_repo: true`, and disables `sessions_query` by default)
+- `LOCAL_MEMORY_DEFAULT_REPO` — Pin this server instance to one repository in strict mode (normalized via `repoAliases`; also configurable as `defaultRepo` in `config.json`). When set, explicit `repo` overrides are rejected unless `cross_repo: true` is passed.
+- `LOCAL_MEMORY_ALLOW_QUERY_IN_STRICT_REPO=1` — Re-enable `sessions_query` when strict repo mode is active (default `false`)
 
 **CLI commands:**
 ```bash
@@ -379,6 +382,7 @@ npx -y bitter-memory-mcp --help           # Print CLI usage
 - [x] Indexed 1–2 char short-term search via compact FTS5 unigram+bigram index (`v0.5.0`)
 - [x] `sessions_list` cursor pagination + `note_uid` / `match_line` citations in `notes_search` (`v0.5.0`)
 - [x] `doctor` CLI health check (`v0.5.0`)
+- [x] Opt-in strict repo isolation mode with `defaultRepo` pinning and `cross_repo` escape hatch (`v0.6.0`)
 
 <details>
 <summary><strong>Explore on MCP Directories (Glama / M8ven / mcpservers.org)</strong></summary>
