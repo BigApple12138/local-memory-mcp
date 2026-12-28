@@ -22,6 +22,22 @@ export function expandHome(p, baseDir = '') {
   return path.resolve(trimmed);
 }
 
+export function normalizeRepoName(rawName, repoAliases = {}) {
+  if (!rawName || typeof rawName !== 'string') return '';
+  const cleaned = rawName.trim();
+  if (!cleaned) return '';
+  const mapped = repoAliases?.[cleaned.toLowerCase()];
+  return mapped ? String(mapped).trim() : cleaned;
+}
+
+function parseEnvBool(val, fallback = false) {
+  if (val === undefined || val === null || val === '') return Boolean(fallback);
+  const v = String(val).trim().toLowerCase();
+  if (['1', 'true', 'yes', 'on'].includes(v)) return true;
+  if (['0', 'false', 'no', 'off'].includes(v)) return false;
+  return Boolean(fallback);
+}
+
 function defaultToolPaths(home) {
   const codexHome = process.env.CODEX_HOME ? expandHome(process.env.CODEX_HOME) : path.join(home, '.codex');
   return {
@@ -194,6 +210,16 @@ export function loadConfig(explicitPath = '') {
         .map((f) => ({ path: expandHome(f.path, baseDir), source: String(f.source).toLowerCase() }))
     : [];
 
+  const strictRepo = parseEnvBool(process.env.LOCAL_MEMORY_STRICT_REPO, Boolean(raw.strictRepo));
+  const rawDefaultRepo = process.env.LOCAL_MEMORY_DEFAULT_REPO !== undefined
+    ? process.env.LOCAL_MEMORY_DEFAULT_REPO
+    : (typeof raw.defaultRepo === 'string' ? raw.defaultRepo : '');
+  const defaultRepo = normalizeRepoName(rawDefaultRepo, repoAliases);
+  const allowQueryInStrictRepo = parseEnvBool(
+    process.env.LOCAL_MEMORY_ALLOW_QUERY_IN_STRICT_REPO,
+    Boolean(raw.allowQueryInStrictRepo)
+  );
+
   return {
     configPath,
     dbPath,
@@ -207,5 +233,8 @@ export function loadConfig(explicitPath = '') {
     knowledgeBases,
     extraNoteDirs,
     extraNoteFiles,
+    strictRepo,
+    defaultRepo,
+    allowQueryInStrictRepo,
   };
 }
