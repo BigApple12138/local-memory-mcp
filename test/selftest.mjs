@@ -150,7 +150,8 @@ try {
   const siblingEvil = writeFile('vault-evil/secret.md', '# 兄弟目录越界文件\n不应被 note_read 放行。\n');
   const midPadding = 'padding line for large markdown document testing\n'.repeat(1200);
   writeFile('vault/02_Distilled/large-gotchas.md', `# 大型踩坑全集\n\n${midPadding}\n核心中段隐藏线索_MIDDLE_MARKER_998\n${midPadding}\n`);
-  writeFile('vault/05_Projects/pay-wiki/pitfalls.md', '# Payments API 避坑指南\n\n超时重试必须区分可重试错误码。\n');
+  const kbPayWiki = writeFile('vault/05_Projects/pay-wiki/pitfalls.md', '# Payments API 避坑指南\n\n超时重试必须区分可重试错误码。\n');
+  const kbWebWiki = writeFile('vault/05_Projects/web-console/ui-pitfalls.md', '# Web Console 避坑指南\n\n超时重试与前端表格虚拟滚动注意点。\n');
   // Tiny-truncation KB: 4000-char limit keeps head verbatim but splices a marker before the tail
   const tailPad = '说明文字填充行用于触发截断\n'.repeat(300);
   writeFile('vault-small/small-trunc.md', `# 小限制截断笔记\n开头定位_HEAD_MARKER_555\n${tailPad}末尾定位_TAIL_MARKER_777\n`);
@@ -211,7 +212,7 @@ try {
   const s1 = syncAll({ config: cfg, full: true });
   assert.equal(s1.errors, 0);
   assert.equal(s1.updatedSessions, 7);
-  assert.equal(s1.updatedNotes, 7); // template skipped!
+  assert.equal(s1.updatedNotes, 8); // template skipped!
 
   // Tail-append test: append 1 complete turn + 1 half-written incomplete JSON line to q-sess-1.jsonl
   const qSessPath = path.join(tmpRoot, 'qoder', 'proj-b', 'q-sess-1.jsonl');
@@ -641,7 +642,112 @@ try {
       try { migDb.close(); } catch {}
     }
 
-    console.log('\nALL ISOLATED 6-AGENT, KB, PROTOCOL & SECURITY TESTS PASSED!');
+    // ================= 4. OPTIONAL STRICT REPO ISOLATION TESTS =================
+    console.log('--- 4. Optional strict repo isolation & negative security tests ---');
+    assert.equal(status.data.strict_repo, false, 'strict_repo must default to false for backward compatibility');
+
+    const runStrictMcp = async (extraEnv, fn) => {
+      const sc = spawn(process.execPath, ['--no-warnings', cliPath, 'serve'], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: { ...process.env, LOCAL_MEMORY_CONFIG: cfgPath, ...extraEnv },
+      });
+      const srl = readline.createInterface({ input: sc.stdout });
+      const sp = new Map();
+      srl.on('line', (line) => {
+        const msg = JSON.parse(line);
+        const p = sp.get(msg.id);
+        if (p) { sp.delete(msg.id); p.resolve(msg); }
+      });
+      let sid = 1;
+      const srpc = (method, params = {}) => {
+        const id = sid++;
+        return new Promise((resolve, reject) => {
+          const t = setTimeout(() => { sp.delete(id); reject(new Error(`Strict timeout: ${method}`)); }, 15000);
+          sp.set(id, { resolve: (v) => { clearTimeout(t); resolve(v); } });
+          sc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+        });
+      };
+      try {
+        await srpc('initialize', { protocolVersion: '2025-03-26', capabilities: {} });
+        sc.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+        await fn(srpc);
+      } finally {
+        sc.stdin.end();
+        sc.kill();
+      }
+    };
+
+    // 4a. Strict mode without defaultRepo rejects missing repo
+    await runStrictMcp({ LOCAL_MEMORY_STRICT_REPO: '1', LOCAL_MEMORY_DEFAULT_REPO: '' }, async (srpc) => {
+      assert.equal(parseTool(await srpc('tools/call', { name: 'sessions_list', arguments: {} })).isError, true);
+      assert.equal(parseTool(await srpc('tools/call', { name: 'sessions_search', arguments: { query: '虚拟滚动' } })).isError, true);
+      assert.equal(parseTool(await srpc('tools/call', { name: 'notes_search', arguments: { query: '避坑' } })).isError, true);
+      assert.equal(parseTool(await srpc('tools/call', { name: 'sessions_read', arguments: { session_uid: 'codex:rollout-cx-1' } })).isError, true);
+      assert.equal(parseTool(await srpc('tools/call', { name: 'note_read', arguments: { file_path: kbPayWiki } })).isError, true);
+    });
+
+    // 4b. Strict mode with defaultRepo (resolved via repoAliases: pay-wiki -> payments-api)
+    await runStrictMcp({ LOCAL_MEMORY_STRICT_REPO: '1', LOCAL_MEMORY_DEFAULT_REPO: 'pay-wiki' }, async (srpc) => {
+      const st = parseTool(await srpc('tools/call', { name: 'memory_status', arguments: {} }));
+      assert.equal(st.data.strict_repo, true);
+      assert.equal(st.data.default_repo, 'payments-api');
+
+      // sessions_list & sessions_search isolated to payments-api
+      const sl = parseTool(await srpc('tools/call', { name: 'sessions_list', arguments: { limit: 50 } }));
+      assert.equal(sl.isError, false);
+      assert.ok(sl.data.count > 0);
+      assert.ok(sl.data.sessions.every((s) => s.repo === 'payments-api'), 'Strict sessions_list must only return active repo');
+
+      const ssBlocked = parseTool(await srpc('tools/call', { name: 'sessions_search', arguments: { query: '虚拟滚动' } }));
+      assert.equal(ssBlocked.data.count, 0, 'Strict sessions_search must not leak web-console sessions');
+      const ssCross = parseTool(await srpc('tools/call', { name: 'sessions_search', arguments: { query: '虚拟滚动', cross_repo: true } }));
+      assert.ok(ssCross.data.count >= 2 && ssCross.data.hits.every((h) => h.repo === 'web-console'), 'Explicit cross_repo=true must allow cross-project search');
+
+      // notes_search includes active repo + global by default, excludes other repos
+      const nsDef = parseTool(await srpc('tools/call', { name: 'notes_search', arguments: { query: '超时重试' } }));
+      assert.equal(nsDef.data.count, 1);
+      assert.equal(nsDef.data.notes[0].repo, 'payments-api');
+      const nsWithGlobal = parseTool(await srpc('tools/call', { name: 'notes_search', arguments: { query: '唯一索引' } }));
+      assert.equal(nsWithGlobal.data.count, 1, 'Strict notes_search must include unscoped/global notes by default');
+      const nsNoGlobal = parseTool(await srpc('tools/call', { name: 'notes_search', arguments: { query: '唯一索引', include_global: false } }));
+      assert.equal(nsNoGlobal.data.count, 0, 'include_global=false must exclude global notes');
+      const nsCross = parseTool(await srpc('tools/call', { name: 'notes_search', arguments: { query: '超时重试', cross_repo: true } }));
+      assert.equal(nsCross.data.count, 2, 'cross_repo=true must return notes from all repos');
+
+      // sessions_read & note_read cross-repo guards
+      const srDenied = parseTool(await srpc('tools/call', { name: 'sessions_read', arguments: { session_uid: 'codex:rollout-cx-1' } }));
+      assert.equal(srDenied.isError, true);
+      assert.match(srDenied.raw, /Access denied in strict repo mode/i);
+      const srCross = parseTool(await srpc('tools/call', { name: 'sessions_read', arguments: { session_uid: 'codex:rollout-cx-1', cross_repo: true } }));
+      assert.equal(srCross.isError, false);
+
+      const nrOkGlobal = parseTool(await srpc('tools/call', { name: 'note_read', arguments: { file_path: kbDistilled } }));
+      assert.equal(nrOkGlobal.isError, false, 'Global note must remain readable in strict mode');
+      const nrOkOwn = parseTool(await srpc('tools/call', { name: 'note_read', arguments: { file_path: kbPayWiki } }));
+      assert.equal(nrOkOwn.isError, false);
+      const nrDenied = parseTool(await srpc('tools/call', { name: 'note_read', arguments: { file_path: kbWebWiki } }));
+      assert.equal(nrDenied.isError, true);
+      assert.match(nrDenied.raw, /Access denied in strict repo mode/i);
+      const nrCross = parseTool(await srpc('tools/call', { name: 'note_read', arguments: { file_path: kbWebWiki, cross_repo: true } }));
+      assert.equal(nrCross.isError, false);
+
+      // sessions_query disabled by default in strict mode
+      const sqDenied = parseTool(await srpc('tools/call', { name: 'sessions_query', arguments: { sql: 'SELECT COUNT(*) AS c FROM sessions' } }));
+      assert.equal(sqDenied.isError, true);
+      assert.match(sqDenied.raw, /disabled in strict repo mode/i);
+    });
+
+    // 4c. Opt-in allowQueryInStrictRepo enables sessions_query
+    await runStrictMcp({
+      LOCAL_MEMORY_STRICT_REPO: '1',
+      LOCAL_MEMORY_DEFAULT_REPO: 'payments-api',
+      LOCAL_MEMORY_ALLOW_QUERY_IN_STRICT_REPO: '1',
+    }, async (srpc) => {
+      const sqAllowed = parseTool(await srpc('tools/call', { name: 'sessions_query', arguments: { sql: 'SELECT COUNT(*) AS c FROM sessions' } }));
+      assert.equal(sqAllowed.isError, false);
+    });
+
+    console.log('\nALL ISOLATED 6-AGENT, KB, PROTOCOL, STRICT-REPO & SECURITY TESTS PASSED!');
   } finally {
     child.stdin.end();
     child.kill();
