@@ -1,6 +1,7 @@
 {
   "name": "bitter-memory-mcp",
-  "version": "0.4.1",
+  "mcpName": "io.github.BigApple12138/local-memory-mcp",
+  "version": "0.4.2",
   "description": "Zero-dependency local SQLite + FTS5 (trigram) unified memory & optional Markdown/Obsidian knowledge-base MCP server across coding agents (Claude Code, Codex, Antigravity, Qoder, DSH, WorkBuddy), inspired by The Bitter Lesson for Agent Memory.",
   "type": "module",
   "license": "MIT",
@@ -63,6 +64,7 @@
     "test/",
     "mcp-server.mjs",
     "ingest.mjs",
+    "server.json",
     "config.example.json",
     "README.md",
     "README.zh-CN.md",
