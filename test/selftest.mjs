@@ -294,6 +294,19 @@ try {
     assert.equal((await rpc('tools/call', { name: 'no_such_tool', arguments: {} })).error.code, -32602);
     assert.equal((await rpc('no/such/method', {})).error.code, -32601);
 
+    // Every tool must declare explicit boolean annotations (MCP hosts and directories rely on them)
+    const toolList = (await rpc('tools/list', {})).result.tools;
+    assert.equal(toolList.length, 7);
+    for (const t of toolList) {
+      for (const hint of ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint']) {
+        assert.equal(typeof t.annotations?.[hint], 'boolean', `${t.name} must declare boolean annotations.${hint}`);
+      }
+      assert.equal(t.annotations.readOnlyHint, false, `${t.name} auto-syncs the local index, so it is not read-only`);
+      assert.equal(t.annotations.destructiveHint, false, `${t.name} must not be destructive`);
+      assert.equal(t.annotations.idempotentHint, true, `${t.name} must be idempotent`);
+      assert.equal(t.annotations.openWorldHint, false, `${t.name} must not reach the network`);
+    }
+
     // Status: all 6 agents present!
     const status = parseTool(await rpc('tools/call', { name: 'memory_status', arguments: {} }));
     assert.equal(status.isError, false);
