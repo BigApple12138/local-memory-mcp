@@ -51,8 +51,10 @@ function redactPrivateKeysLinear(text) {
       cursor = bodyStart;
       continue;
     }
-    out += text.slice(cursor, start) + '[REDACTED_PRIVATE_KEY]';
-    cursor = endTail + 'PRIVATE KEY-----'.length;
+    const endOffset = endTail + 'PRIVATE KEY-----'.length;
+    const blockNewlines = (text.slice(start, endOffset).match(/\n/g) || []).length;
+    out += text.slice(cursor, start) + '[REDACTED_PRIVATE_KEY]' + '\n'.repeat(blockNewlines);
+    cursor = endOffset;
   }
   return out;
 }

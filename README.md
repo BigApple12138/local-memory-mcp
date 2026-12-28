@@ -132,7 +132,7 @@ flowchart LR
   | **Qoder** | `~/.qoder-cn/projects/*/*.jsonl`, `~/.qoder/projects/*/*.jsonl` | JSONL + `~/.qoder-cn/memory/*.md` |
   | **DSH** | `~/.dsh/sessions/*/*/session.v4.jsonl.zstd` | Concatenated multi-frame zstd frame-by-frame decoder |
   | **WorkBuddy** | `~/.workbuddy/projects/*/*.jsonl` | JSONL + `~/.workbuddy/memory/*.md` & `MEMORY.md` |
-- **First-Class CJK + Latin Search**: `>= 3` Unicode code-point terms use `FTS5 trigram` (native Chinese/Japanese/Korean substring matching with zero tokenizer plugins); `1–2` char terms (like `AI`, `DB`, `风控`) automatically fall back to case-insensitive scans; special characters (`foo-bar`, `/api/v1`) are safely quoted.
+- **First-Class CJK + Latin Search**: `>= 3` Unicode code-point terms use `FTS5 trigram` (native Chinese/Japanese/Korean substring matching with zero tokenizer plugins); `1–2` char terms (like `AI`, `DB`, `风控`) are served from a compact `FTS5` unigram+bigram index (millisecond lookups even past 130k events, no scan cap); short terms containing punctuation or symbols fall back to a bounded case-insensitive scan; special characters (`foo-bar`, `/api/v1`) are safely quoted.
 - **Optional Local Markdown / Obsidian KB Fusion**: Works with zero external knowledge base out of the box (pure cross-agent session memory + each agent's built-in memory files — **no Obsidian required**). Optionally attach **any** local Markdown folder (project `docs/`, plain notes, Typora, Logseq, Notion exports, or Obsidian vaults) with optional folder-prefix rules, repo alias mapping, automatic stale-file reclamation, and line-range reading via `note_read`.
 - **Near-Real-Time Cross-Tool Sync**: Read queries perform a lock-free freshness check first (`0` write locks on cache hit); when stale (`> 20s`), an atomic cross-process lockfile coordinates a millisecond incremental sync. Growing append-only JSONL transcripts use O(delta) byte-offset tail-append guarded by dual 4 KB head/pre-cursor anchors (automatically falling back on truncation, rotation, or boundary rewrites; run `sync --full` to force a full rebuild).
 
@@ -277,10 +277,10 @@ All **7 tools are strictly read-only**:
 | Tool | Description | Typical Hop |
 | :--- | :--- | :---: |
 | `memory_status` | Sync health, DB & WAL size, per-agent session/event counts, and KB note counts | Status |
-| `sessions_list` | Browse recent sessions across all 6 agents (`tool`, `repo`, `since`, `until`, `keyword`) | 1-hop |
-| `sessions_search` | Full-text search across raw logs (`FTS5 trigram` + short-term scan) returning snippets & `seq` | 1-hop |
+| `sessions_list` | Browse recent sessions across all 6 agents (`tool`, `repo`, `since`, `until`, `keyword`) with cursor pagination via `next_cursor` | 1-hop |
+| `sessions_search` | Full-text search across raw logs (`FTS5 trigram` + 1–2 char bigram index, bounded scan fallback) returning snippets & `seq` | 1-hop |
 | `sessions_read` | Read verbatim events from `session_uid` in a bounded `from_seq..to_seq` window (max 200) | 2-hop |
-| `notes_search` | Search configured Markdown/Obsidian knowledge bases & tool memories (`query`, `source`, `repo`) | 1-hop |
+| `notes_search` | Search configured Markdown/Obsidian knowledge bases & tool memories (`query`, `source`, `repo`); returns `note_uid` + 1-based `match_line` | 1-hop |
 | `note_read` | Read verbatim line ranges of an indexed Markdown note (max 500 lines, sandboxed) | 2-hop |
 | `sessions_query` | Run bounded, streaming read-only SQL (`SELECT`, `WITH`, `EXPLAIN`, allowlisted `PRAGMA`) | Power |
 
@@ -345,6 +345,7 @@ npx -y bitter-memory-mcp                  # Start stdio MCP server (or: node --n
 npx -y bitter-memory-mcp sync             # Incremental sync
 npx -y bitter-memory-mcp sync --full      # Full rebuild + stale reclamation
 npx -y bitter-memory-mcp status           # Print JSON DB summary
+npx -y bitter-memory-mcp doctor           # Read-only health check: runtime, config, DB, agent & KB paths (exit 1 on failures)
 npx -y bitter-memory-mcp init-config      # Create ~/.local-memory/config.json
 npx -y bitter-memory-mcp --version        # Print version
 npx -y bitter-memory-mcp --help           # Print CLI usage
@@ -369,10 +370,13 @@ npx -y bitter-memory-mcp --help           # Print CLI usage
 ## Roadmap
 
 - [x] Byte-offset incremental tail reader for multi-MB active session files (`v0.4.0`)
-- [ ] Optional adapters for additional editors (Cursor / Windsurf / Cline)
+- [ ] Additional agent/editor adapters on demand (as coding-agent adoption shifts)
 - [ ] Optional MCP `resources` exposure for pinned L1 note indexes
 - [x] npm package `bitter-memory-mcp` for one-line `npx -y bitter-memory-mcp` launch (`v0.4.1`)
 - [x] Listed on the official MCP Registry as `io.github.BigApple12138/local-memory-mcp` (`v0.4.2`)
+- [x] Indexed 1–2 char short-term search via compact FTS5 unigram+bigram index (`v0.5.0`)
+- [x] `sessions_list` cursor pagination + `note_uid` / `match_line` citations in `notes_search` (`v0.5.0`)
+- [x] `doctor` CLI health check (`v0.5.0`)
 
 <details>
 <summary><strong>Explore on MCP Directories (Glama / M8ven / mcpservers.org)</strong></summary>

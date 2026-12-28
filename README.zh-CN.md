@@ -132,7 +132,7 @@ flowchart LR
   | **Qoder** | `~/.qoder-cn/projects/*/*.jsonl`、`~/.qoder/projects/*/*.jsonl` | JSONL + `~/.qoder-cn/memory/*.md` |
   | **DSH** | `~/.dsh/sessions/*/*/session.v4.jsonl.zstd` | 多帧拼接 zstd 逐帧无损解码 |
   | **WorkBuddy** | `~/.workbuddy/projects/*/*.jsonl` | JSONL + `~/.workbuddy/memory/*.md` 与 `MEMORY.md` |
-- **原生中文 + 英文精准检索**：`>= 3` 字词走 SQLite `FTS5 trigram` 毫秒级倒排索引（免装中文分词器）；`1~2` 字短词（如 `AI`、`DB`、`风控`）自动回退精确扫描；连字符/路径等特殊字符安全转义不报错。
+- **原生中文 + 英文精准检索**：`>= 3` 字词走 SQLite `FTS5 trigram` 毫秒级倒排索引（免装中文分词器）；`1~2` 字短词（如 `AI`、`DB`、`风控`）由紧凑的 `FTS5` 单字+双字索引直接命中（13 万+ 事件仍毫秒级，无扫描上限）；含标点/符号的短词退回有界大小写不敏感扫描；连字符/路径等特殊字符安全转义不报错。
 - **可选融合任意本地 Markdown / Obsidian 知识库**：完全**不依赖 Obsidian**，不配任何外部知识库也能零配置用满跨 Agent 会话记忆与各工具自带记忆文件；需要挂载笔记时，指向任意本地 Markdown 文件夹（项目 `docs/`、普通笔记目录、Typora、Logseq、Notion 导出或 Obsidian 仓库均可）即可，支持按目录前缀自定义 `source` 标签、配置仓库别名映射、自动清理已删文件，并通过 `note_read` 按行穿透长文档原文。
 - **近实时、零锁争用**：读查询先走无写锁 `isSyncFresh()` 判定（缓存命中 0 写锁）；超过 20s TTL 时由跨进程互斥锁协调毫秒级增量同步。活跃追加写 JSONL 日志走 O(delta) 字节偏移尾部续读，并以首部 4 KB + 游标前 4 KB 双锚点校验防截断/轮转/边界改写（如需对大文件中间篡改强制全量重建，可执行 `sync --full`）。
 
@@ -277,10 +277,10 @@ args = ["-y", "bitter-memory-mcp"]
 | 工具名 | 职责说明 | 典型跳数 |
 | :--- | :--- | :---: |
 | `memory_status` | 查看同步状态、数据库与 WAL 体积、各工具与知识库入库统计 | 状态 |
-| `sessions_list` | 列出 6 大工具最近会话（支持按 `tool` / `repo` / `since` / `until` / `keyword` 过滤） | 1 跳 |
-| `sessions_search` | 跨工具原始会话全文搜索（`FTS5 trigram` + 短词扫描），返回片段与 `seq` | 1 跳 |
+| `sessions_list` | 列出 6 大工具最近会话（支持按 `tool` / `repo` / `since` / `until` / `keyword` 过滤），以 `next_cursor` 游标翻页 | 1 跳 |
+| `sessions_search` | 跨工具原始会话全文搜索（`FTS5 trigram` + 1~2 字 bigram 索引，符号短词退回有界扫描），返回片段与 `seq` | 1 跳 |
 | `sessions_read` | 按 `session_uid` 与 `from_seq..to_seq` 拉取无损原文窗口（单次上限 200 条） | 2 跳 |
-| `notes_search` | 检索已配置的 Markdown/Obsidian 知识库与工具笔记（支持 `source` / `repo`） | 1 跳 |
+| `notes_search` | 检索已配置的 Markdown/Obsidian 知识库与工具笔记（支持 `source` / `repo`），返回 `note_uid` 与 1 起始的命中行号 `match_line` | 1 跳 |
 | `note_read` | 按 `file_path` 与行号范围读取原文（单次上限 500 行，含根目录沙箱） | 2 跳 |
 | `sessions_query` | 执行受限流式只读 SQL（`SELECT` / `WITH` / `EXPLAIN` / 白名单只读 `PRAGMA`） | 高阶 |
 
@@ -345,6 +345,7 @@ npx -y bitter-memory-mcp                  # 启动 stdio MCP 服务（或：node
 npx -y bitter-memory-mcp sync             # 增量同步
 npx -y bitter-memory-mcp sync --full      # 全量重建并清理已删文件
 npx -y bitter-memory-mcp status           # 查看库状态 JSON
+npx -y bitter-memory-mcp doctor           # 只读体检：运行时、配置、数据库、各工具与知识库路径（有失败项时退出码 1）
 npx -y bitter-memory-mcp init-config      # 生成 ~/.local-memory/config.json
 npx -y bitter-memory-mcp --version        # 查看版本
 npx -y bitter-memory-mcp --help           # 查看帮助
@@ -369,10 +370,13 @@ npx -y bitter-memory-mcp --help           # 查看帮助
 ## 路线图
 
 - [x] 超大活跃会话文件按字节偏移尾部增量续读（`v0.4.0`）
-- [ ] 更多编辑器/客户端日志适配器（Cursor / Windsurf / Cline 可选插件）
+- [ ] 按需扩展更多 Agent/编辑器适配器（随编程工具格局变化）
 - [ ] 支持 MCP `resources` 暴露常驻 L1 知识库索引
 - [x] 提供 npm 包 `bitter-memory-mcp`，支持一行 `npx -y bitter-memory-mcp` 零克隆启动（`v0.4.1`）
 - [x] 收录至官方 MCP Registry：`io.github.BigApple12138/local-memory-mcp`（`v0.4.2`）
+- [x] 1~2 字短词检索改为紧凑 FTS5 单字+双字索引（`v0.5.0`）
+- [x] `sessions_list` 游标分页 + `notes_search` 返回 `note_uid` / `match_line` 引用定位（`v0.5.0`）
+- [x] `doctor` CLI 体检命令（`v0.5.0`）
 
 <details>
 <summary><strong>在 MCP 目录查看与试用（Glama / M8ven / mcpservers.org）</strong></summary>
