@@ -106,6 +106,9 @@ function mergeToolPaths(defaults, overrides = {}, baseDir = '') {
     }
     if (Array.isArray(ov.noteDirs)) out.noteDirs = ov.noteDirs.filter(Boolean).map((p) => expandHome(p, baseDir));
     if (Array.isArray(ov.noteFiles)) out.noteFiles = ov.noteFiles.filter(Boolean).map((p) => expandHome(p, baseDir));
+    if (ov.globalStorageDb !== undefined) {
+      out.globalStorageDb = ov.globalStorageDb ? expandHome(ov.globalStorageDb, baseDir) : '';
+    }
     merged[tool] = out;
   }
   return merged;

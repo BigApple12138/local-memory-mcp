@@ -6,7 +6,7 @@
 
 <p>
   <strong>零依赖、本地优先的 SQLite + FTS5（trigram）跨 Agent 统一记忆与可选 Markdown/Obsidian 知识库 MCP 服务。</strong><br/>
-  开箱打通 <strong>Claude Code</strong>、<strong>Codex（CLI &amp; 桌面端）</strong>、<strong>Antigravity</strong>、<strong>Qoder</strong>、<strong>DSH</strong> 与 <strong>WorkBuddy</strong> —— <code>$0</code> 写入成本，闲时 <code>0</code> 上下文膨胀。
+  开箱打通 <strong>Claude Code</strong>、<strong>Codex（CLI &amp; 桌面端）</strong>、<strong>Antigravity</strong>、<strong>Qoder</strong>、<strong>DSH</strong>、<strong>WorkBuddy</strong> 与 <strong>Cursor</strong> —— <code>$0</code> 写入成本，闲时 <code>0</code> 上下文膨胀。
 </p>
 
 <p>
@@ -41,7 +41,7 @@
 
 ## 为什么需要 `local-memory-mcp`？
 
-当你同时使用多个 AI 编程工具（比如用 **Claude Code** 做深度重构、**Codex** 跑后台任务、**Antigravity / Qoder / DSH / WorkBuddy** 处理日常研发），你的上下文、架构裁决与排查细节会被锁死在各自的孤岛里。
+当你同时使用多个 AI 编程工具（比如用 **Claude Code** 做深度重构、**Codex** 跑后台任务、**Cursor / Antigravity / Qoder / DSH / WorkBuddy** 处理日常研发），你的上下文、架构裁决与排查细节会被锁死在各自的孤岛里。
 
 受 [*The Bitter Lesson for Agent Memory*](https://hatchery.build/blog/the-bitter-lesson-for-agent-memory) 启发，`local-memory-mcp` 选择了一条极简、顺应模型进化的路线：
 
@@ -53,7 +53,7 @@
 | **闲时上下文占用** | 每轮盲注 Top-K 噪声 | 固定占用大量窗口 | **数据库 `0 Token` 常驻（按需闭环拉取）** |
 | **信息保真度** | 写入期有损压缩，易丢细节 | 截断或遗忘 | **100% 无损原始日志 + 按行穿透笔记** |
 | **数据隐私** | 对话与代码片段上传云端 | 本机 | **100% 留在本机 + 入库/读库自动脱敏** |
-| **跨工具打通** | 需逐端维护写 Hook | 单工具孤岛 | **直读 6 大 Agent 原生本地日志** |
+| **跨工具打通** | 需逐端维护写 Hook | 单工具孤岛 | **直读 7 大 Agent 原生本地日志** |
 | **长期演进** | 手工启发式易过时 | 窗口受限 | **模型越强，写 SQL/搜索越准，天然吃红利** |
 
 ---
@@ -95,6 +95,7 @@ flowchart LR
     A4["Qoder<br/>~/.qoder-cn/projects/*.jsonl"]
     A5["DSH<br/>~/.dsh/sessions/**/*.jsonl.zstd"]
     A6["WorkBuddy<br/>~/.workbuddy/projects/*.jsonl"]
+    A7["Cursor（VS Code 存储）<br/>workspaceStorage + globalStorage/state.vscdb"]
     KB["可选本地 Markdown 目录<br/>(docs/、Obsidian、Logseq 等) + 各工具 memory/*.md"]
   end
 
@@ -105,10 +106,10 @@ flowchart LR
   end
 
   subgraph Clients["任意 MCP 客户端（+ L0 全局规则）"]
-    C["Claude Code · Codex · Antigravity<br/>Qoder · DSH · WorkBuddy"]
+    C["Claude Code · Codex · Antigravity<br/>Qoder · DSH · WorkBuddy · Cursor"]
   end
 
-  A1 & A2 & A3 & A4 & A5 & A6 & KB --> ING
+  A1 & A2 & A3 & A4 & A5 & A6 & A7 & KB --> ING
   ING --> DB
   DB --> MCP
   MCP <-->|"按需精准拉取<br/>(20s TTL 自动增量)"| C
@@ -116,7 +117,7 @@ flowchart LR
 
 - **L0 · 热缓存层（0 跳）**——保留你现有的 `CLAUDE.md`、`GEMINI.md`、`AGENTS.md` 硬规则。
 - **L1 · 高气味索引层（1 跳）**——可选本地 Markdown 目录 / Obsidian 知识库（支持自定义目录分区标签）、工具记忆笔记、会话标题与预览。
-- **L2 · 不可变事件日志（唯一事实源）**——统一汇聚 6 大 Agent 原始会话的本地 SQLite WAL + `FTS5 trigram` 全文库。
+- **L2 · 不可变事件日志（唯一事实源）**——统一汇聚 7 大 Agent 原始会话的本地 SQLite WAL + `FTS5 trigram` 全文库。
 
 ---
 
@@ -132,7 +133,7 @@ flowchart LR
   | **Qoder** | `~/.qoder-cn/projects/*/*.jsonl`、`~/.qoder/projects/*/*.jsonl` | JSONL + `~/.qoder-cn/memory/*.md` |
   | **DSH** | `~/.dsh/sessions/*/*/session.v4.jsonl.zstd` | 多帧拼接 zstd 逐帧无损解码 |
   | **WorkBuddy** | `~/.workbuddy/projects/*/*.jsonl` | JSONL + `~/.workbuddy/memory/*.md` 与 `MEMORY.md` |
-  | **Cursor** | `%APPDATA%\Cursor\User\workspaceStorage\*\state.vscdb`（Win）/ `~/Library/Application Support/Cursor/User/workspaceStorage/*/state.vscdb`（macOS）/ `~/.config/Cursor/User/workspaceStorage/*/state.vscdb`（Linux） | 原生只读 `node:sqlite`（`aiService.prompts` + `composer.composerData`）+ `workspace.json` 项目归属 |
+  | **Cursor** *（VS Code 存储架构）* | `%APPDATA%\Cursor\User\workspaceStorage\*\state.vscdb`（Win）/ `~/Library/Application Support/Cursor/User/workspaceStorage/*/state.vscdb`（macOS）/ `~/.config/Cursor/User/workspaceStorage/*/state.vscdb`（Linux）及同级 `globalStorage/state.vscdb` | 原生只读 `node:sqlite`（`cursorDiskKV` 的 `composerData:` / `bubbleId:` + 兼容老版 `aiService.prompts`）+ `workspace.json` 项目归属。*说明：面向基于 VS Code 存储的 Cursor 版本（不含 2026-11-30 更名后的 Grok Build 新存储）；未安装 Cursor 的机器跑 `doctor` 会看到一条非致命缺失目录 `warn`，可在 `config.json` 的 `enabledTools` 中剔除 `"cursor"` 关闭提示。* |
 - **原生中文 + 英文精准检索**：`>= 3` 字词走 SQLite `FTS5 trigram` 毫秒级倒排索引（免装中文分词器）；`1~2` 字短词（如 `AI`、`DB`、`风控`）由紧凑的 `FTS5` 单字+双字索引直接命中（13 万+ 事件仍毫秒级，无扫描上限）；含标点/符号的短词退回有界大小写不敏感扫描；连字符/路径等特殊字符安全转义不报错。
 - **可选融合任意本地 Markdown / Obsidian 知识库**：完全**不依赖 Obsidian**，不配任何外部知识库也能零配置用满跨 Agent 会话记忆与各工具自带记忆文件；需要挂载笔记时，指向任意本地 Markdown 文件夹（项目 `docs/`、普通笔记目录、Typora、Logseq、Notion 导出或 Obsidian 仓库均可）即可，支持按目录前缀自定义 `source` 标签、配置仓库别名映射、自动清理已删文件，并通过 `note_read` 按行穿透长文档原文。
 - **近实时、零锁争用**：读查询先走无写锁 `isSyncFresh()` 判定（缓存命中 0 写锁）；超过 20s TTL 时由跨进程互斥锁协调毫秒级增量同步。活跃追加写 JSONL 日志走 O(delta) 字节偏移尾部续读，并以首部 4 KB + 游标前 4 KB 双锚点校验防截断/轮转/边界改写（如需对大文件中间篡改强制全量重建，可执行 `sync --full`）。
@@ -159,7 +160,7 @@ cd local-memory-mcp
 npm test
 ```
 > [!NOTE]
-> `npm test` 在系统临时目录自动生成 6 大 Agent 合成夹具 + 模拟 Markdown/Obsidian 知识库 + 安全回归测试，跑完自动销毁，绝不触碰本机真实数据。
+> `npm test` 在系统临时目录自动生成 7 大 Agent 合成夹具 + 模拟 Markdown/Obsidian 知识库 + 安全回归测试，跑完自动销毁，绝不触碰本机真实数据。
 
 ### 2. 生成本机配置（可选）
 默认**零配置开箱即用，无需安装 Obsidian**（自动发现本机已安装工具及其自带记忆文件，库文件默认在 `~/.local-memory/memory.db`）。
@@ -278,7 +279,7 @@ args = ["-y", "bitter-memory-mcp"]
 | 工具名 | 职责说明 | 典型跳数 |
 | :--- | :--- | :---: |
 | `memory_status` | 查看同步状态、数据库与 WAL 体积、各工具与知识库入库统计 | 状态 |
-| `sessions_list` | 列出 6 大工具最近会话（支持按 `tool` / `repo` / `since` / `until` / `keyword` 过滤），以 `next_cursor` 游标翻页 | 1 跳 |
+| `sessions_list` | 列出 7 大工具最近会话（支持按 `tool` / `repo` / `since` / `until` / `keyword` 过滤），以 `next_cursor` 游标翻页 | 1 跳 |
 | `sessions_search` | 跨工具原始会话全文搜索（`FTS5 trigram` + 1~2 字 bigram 索引，符号短词退回有界扫描），返回片段与 `seq` | 1 跳 |
 | `sessions_read` | 按 `session_uid` 与 `from_seq..to_seq` 拉取无损原文窗口（单次上限 200 条） | 2 跳 |
 | `notes_search` | 检索已配置的 Markdown/Obsidian 知识库与工具笔记（支持 `source` / `repo`），返回 `note_uid` 与 1 起始的命中行号 `match_line` | 1 跳 |

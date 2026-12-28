@@ -6,7 +6,7 @@
 
 <p>
   <strong>Zero-dependency, local-first SQLite + FTS5 (trigram) unified memory &amp; optional Markdown/Obsidian knowledge-base MCP server.</strong><br/>
-  Unifies <strong>Claude Code</strong>, <strong>Codex (CLI &amp; Desktop App)</strong>, <strong>Antigravity</strong>, <strong>Qoder</strong>, <strong>DSH</strong>, and <strong>WorkBuddy</strong> — with <code>$0</code> ingest cost and <code>0</code> idle context bloat.
+  Unifies <strong>Claude Code</strong>, <strong>Codex (CLI &amp; Desktop App)</strong>, <strong>Antigravity</strong>, <strong>Qoder</strong>, <strong>DSH</strong>, <strong>WorkBuddy</strong>, and <strong>Cursor</strong> — with <code>$0</code> ingest cost and <code>0</code> idle context bloat.
 </p>
 
 <p>
@@ -41,7 +41,7 @@
 
 ## Why `local-memory-mcp`?
 
-If you use more than one AI coding tool (e.g., **Claude Code** for deep refactors, **Codex** for background tasks, **Antigravity / Qoder / DSH / WorkBuddy** for daily workflows), your engineering decisions are trapped in isolated silos.
+If you use more than one AI coding tool (e.g., **Claude Code** for deep refactors, **Codex** for background tasks, **Cursor / Antigravity / Qoder / DSH / WorkBuddy** for daily workflows), your engineering decisions are trapped in isolated silos.
 
 Inspired by [*The Bitter Lesson for Agent Memory*](https://hatchery.build/blog/the-bitter-lesson-for-agent-memory), `local-memory-mcp` takes a deliberately simple, model-native approach:
 
@@ -53,7 +53,7 @@ Inspired by [*The Bitter Lesson for Agent Memory*](https://hatchery.build/blog/t
 | **Idle Context Tax** | Top-K injected on every prompt | Huge fixed prompt bloat | **`0` DB tokens idle (agentic pull on demand)** |
 | **Information Fidelity** | Lossy upfront fact compression | Truncated / forgotten | **100% lossless verbatim event log + line-accurate notes** |
 | **Privacy** | Uploads transcripts to 3rd-party cloud | Local | **100% local + built-in secret redaction** |
-| **Multi-Tool Continuity** | Requires per-tool hooks & sync | Per-tool only | **Reads 6 agents' native logs directly** |
+| **Multi-Tool Continuity** | Requires per-tool hooks & sync | Per-tool only | **Reads 7 agents' native logs directly** |
 | **Future-Proofing** | Hand-crafted heuristics age poorly | Fixed window | **Gets smarter automatically as models improve at SQL/search** |
 
 ---
@@ -95,6 +95,7 @@ flowchart LR
     A4["Qoder<br/>~/.qoder-cn/projects/*.jsonl"]
     A5["DSH<br/>~/.dsh/sessions/**/*.jsonl.zstd"]
     A6["WorkBuddy<br/>~/.workbuddy/projects/*.jsonl"]
+    A7["Cursor (VS Code storage)<br/>workspaceStorage + globalStorage/state.vscdb"]
     KB["Optional Markdown Folders<br/>(docs/, Obsidian, Logseq...) + Tool memory/*.md"]
   end
 
@@ -105,10 +106,10 @@ flowchart LR
   end
 
   subgraph Clients["Any MCP Client (+ L0 Global Rules)"]
-    C["Claude Code · Codex · Antigravity<br/>Qoder · DSH · WorkBuddy"]
+    C["Claude Code · Codex · Antigravity<br/>Qoder · DSH · WorkBuddy · Cursor"]
   end
 
-  A1 & A2 & A3 & A4 & A5 & A6 & KB --> ING
+  A1 & A2 & A3 & A4 & A5 & A6 & A7 & KB --> ING
   ING --> DB
   DB --> MCP
   MCP <-->|"On-demand pull<br/>(20s TTL auto-sync)"| C
@@ -116,7 +117,7 @@ flowchart LR
 
 - **L0 · Hot Cache (0-hop)** — Your existing `CLAUDE.md`, `AGENTS.md`, or `GEMINI.md` global rules.
 - **L1 · High-Scent Index (1-hop)** — Optional local Markdown folders / Obsidian vaults (with custom folder-to-tag partitions), tool `memory/*.md`, and session metadata/previews.
-- **L2 · Immutable Event Log (verbatim source of truth)** — Full-fidelity SQLite WAL + `FTS5 trigram` index across all 6 coding agents.
+- **L2 · Immutable Event Log (verbatim source of truth)** — Full-fidelity SQLite WAL + `FTS5 trigram` index across all 7 coding agents.
 
 ---
 
@@ -132,7 +133,7 @@ flowchart LR
   | **Qoder** | `~/.qoder-cn/projects/*/*.jsonl`, `~/.qoder/projects/*/*.jsonl` | JSONL + `~/.qoder-cn/memory/*.md` |
   | **DSH** | `~/.dsh/sessions/*/*/session.v4.jsonl.zstd` | Concatenated multi-frame zstd frame-by-frame decoder |
   | **WorkBuddy** | `~/.workbuddy/projects/*/*.jsonl` | JSONL + `~/.workbuddy/memory/*.md` & `MEMORY.md` |
-  | **Cursor** | `%APPDATA%\Cursor\User\workspaceStorage\*\state.vscdb` (Win) / `~/Library/Application Support/Cursor/User/workspaceStorage/*/state.vscdb` (macOS) / `~/.config/Cursor/User/workspaceStorage/*/state.vscdb` (Linux) | Read-only `node:sqlite` (`aiService.prompts` + `composer.composerData`) + `workspace.json` repo inference |
+  | **Cursor** *(VS Code storage)* | `%APPDATA%\Cursor\User\workspaceStorage\*\state.vscdb` (Win) / `~/Library/Application Support/Cursor/User/workspaceStorage/*/state.vscdb` (macOS) / `~/.config/Cursor/User/workspaceStorage/*/state.vscdb` (Linux) + sibling `globalStorage/state.vscdb` | Read-only `node:sqlite` (`cursorDiskKV` `composerData:` / `bubbleId:` + legacy `aiService.prompts`) + `workspace.json` repo inference. *Note: targets VS Code-based Cursor storage (pre-Grok Build rebrand); if Cursor is not installed, `doctor` reports a non-fatal missing-path warn (remove `"cursor"` from `enabledTools` in `config.json` to silence).* |
 - **First-Class CJK + Latin Search**: `>= 3` Unicode code-point terms use `FTS5 trigram` (native Chinese/Japanese/Korean substring matching with zero tokenizer plugins); `1–2` char terms (like `AI`, `DB`, `风控`) are served from a compact `FTS5` unigram+bigram index (millisecond lookups even past 130k events, no scan cap); short terms containing punctuation or symbols fall back to a bounded case-insensitive scan; special characters (`foo-bar`, `/api/v1`) are safely quoted.
 - **Optional Local Markdown / Obsidian KB Fusion**: Works with zero external knowledge base out of the box (pure cross-agent session memory + each agent's built-in memory files — **no Obsidian required**). Optionally attach **any** local Markdown folder (project `docs/`, plain notes, Typora, Logseq, Notion exports, or Obsidian vaults) with optional folder-prefix rules, repo alias mapping, automatic stale-file reclamation, and line-range reading via `note_read`.
 - **Near-Real-Time Cross-Tool Sync**: Read queries perform a lock-free freshness check first (`0` write locks on cache hit); when stale (`> 20s`), an atomic cross-process lockfile coordinates a millisecond incremental sync. Growing append-only JSONL transcripts use O(delta) byte-offset tail-append guarded by dual 4 KB head/pre-cursor anchors (automatically falling back on truncation, rotation, or boundary rewrites; run `sync --full` to force a full rebuild).
@@ -159,7 +160,7 @@ cd local-memory-mcp
 npm test
 ```
 > [!NOTE]
-> `npm test` runs in a temporary directory with synthetic fixtures for all 6 agents + a mock Markdown/Obsidian KB + security tests. It never touches your real data and cleans up automatically.
+> `npm test` runs in a temporary directory with synthetic fixtures for all 7 agents + a mock Markdown/Obsidian KB + security tests. It never touches your real data and cleans up automatically.
 
 ### 2. Optional: Configure Custom DB Path or Markdown Folders
 Works out of the box with **zero configuration** and **no Obsidian required** (auto-discovers installed coding agents and their built-in memory files; stores DB at `~/.local-memory/memory.db`).
@@ -278,7 +279,7 @@ All **7 tools are strictly read-only**:
 | Tool | Description | Typical Hop |
 | :--- | :--- | :---: |
 | `memory_status` | Sync health, DB & WAL size, per-agent session/event counts, and KB note counts | Status |
-| `sessions_list` | Browse recent sessions across all 6 agents (`tool`, `repo`, `since`, `until`, `keyword`) with cursor pagination via `next_cursor` | 1-hop |
+| `sessions_list` | Browse recent sessions across all 7 agents (`tool`, `repo`, `since`, `until`, `keyword`) with cursor pagination via `next_cursor` | 1-hop |
 | `sessions_search` | Full-text search across raw logs (`FTS5 trigram` + 1–2 char bigram index, bounded scan fallback) returning snippets & `seq` | 1-hop |
 | `sessions_read` | Read verbatim events from `session_uid` in a bounded `from_seq..to_seq` window (max 200) | 2-hop |
 | `notes_search` | Search configured Markdown/Obsidian knowledge bases & tool memories (`query`, `source`, `repo`); returns `note_uid` + 1-based `match_line` | 1-hop |

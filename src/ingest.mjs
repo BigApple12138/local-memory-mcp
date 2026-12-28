@@ -642,6 +642,22 @@ function decodeFileUriToPath(uri) {
   }
 }
 
+function resolveCursorGlobalDbPath(workspaceDbPath, cfg) {
+  const configured = cfg.toolPaths?.cursor?.globalStorageDb;
+  if (configured) return configured;
+  const wsStorageDir = path.dirname(path.dirname(workspaceDbPath));
+  return path.resolve(wsStorageDir, '..', 'globalStorage', 'state.vscdb');
+}
+
+function resolveCursorKvTable(db) {
+  const tables = db.prepare(
+    `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('cursorDiskKV', 'ItemTable')`
+  ).all().map((r) => r.name);
+  if (tables.includes('cursorDiskKV')) return 'cursorDiskKV';
+  if (tables.includes('ItemTable')) return 'ItemTable';
+  return '';
+}
+
 function parseCursorWorkspaceDb(filePath, stat, cfg) {
   const rawId = path.basename(path.dirname(filePath));
   let cwd = '';
@@ -663,6 +679,28 @@ function parseCursorWorkspaceDb(filePath, stat, cfg) {
   let turnCount = 0;
   const fallbackIso = toIsoTime(stat.mtimeMs);
 
+  const pushBubbleEvent = (rawText, role, ts, eventType) => {
+    const cleaned = redactSecrets(cleanInjectedNoise(String(rawText || ''))).trim();
+    if (!cleaned) return;
+    const eventTs = ts || fallbackIso;
+    if (!startedAt || (eventTs && eventTs < startedAt)) startedAt = eventTs;
+    updatedAt = maxIso(updatedAt, eventTs);
+    seq += 1;
+    if (role === 'user') turnCount += 1;
+    if (!title && role === 'user') title = cleaned.replace(/\s+/g, ' ').slice(0, 120);
+    events.push({
+      seq,
+      role,
+      event_type: eventType,
+      created_at: eventTs,
+      content: clipText(cleaned, 12000),
+      tool_names: '',
+      files_touched: extractFileMentions(cleaned).join('\n'),
+    });
+  };
+
+  // Throw on SQLite open/read failure (e.g. SQLITE_BUSY while Cursor is running) so syncAll
+  // records errors++ and preserves previously indexed history instead of deleting it.
   let vscdb = null;
   let rows = [];
   try {
@@ -670,18 +708,11 @@ function parseCursorWorkspaceDb(filePath, stat, cfg) {
     rows = vscdb.prepare(
       `SELECT key, value FROM ItemTable WHERE key IN ('aiService.prompts', 'composer.composerData')`
     ).all();
-  } catch (err) {
-    warnings.push(`cursor_db_read_error:${err.message}`);
-    return finalizeSession(
-      'cursor', rawId, filePath, stat,
-      { cwd, title, startedAt: fallbackIso, updatedAt: fallbackIso, turnCount: 0, events: [], lastSeq: 0 },
-      cfg,
-      { byteOffset: stat.size, headHash: '', warnings }
-    );
   } finally {
     try { vscdb?.close(); } catch {}
   }
 
+  const composersMeta = [];
   for (const row of rows) {
     if (!row?.value) continue;
     let data;
@@ -690,55 +721,118 @@ function parseCursorWorkspaceDb(filePath, stat, cfg) {
     if (row.key === 'aiService.prompts' && Array.isArray(data)) {
       for (const item of data) {
         const rawText = typeof item === 'string' ? item : (item?.text || '');
-        const cleaned = redactSecrets(cleanInjectedNoise(String(rawText))).trim();
-        if (!cleaned) continue;
         const ts = toIsoTime(item?.timestamp || item?.createdAt) || fallbackIso;
-        if (!startedAt || (ts && ts < startedAt)) startedAt = ts;
-        updatedAt = maxIso(updatedAt, ts);
-        seq += 1;
-        turnCount += 1;
-        if (!title) title = cleaned.replace(/\s+/g, ' ').slice(0, 120);
-        events.push({
-          seq,
-          role: 'user',
-          event_type: 'aiService.prompts',
-          created_at: ts,
-          content: clipText(cleaned, 12000),
-          tool_names: '',
-          files_touched: extractFileMentions(cleaned).join('\n'),
-        });
+        pushBubbleEvent(rawText, 'user', ts, 'aiService.prompts');
       }
     } else if (row.key === 'composer.composerData' && data && typeof data === 'object') {
-      const composers = Array.isArray(data.allComposers) ? data.allComposers : [];
-      for (const comp of composers) {
-        if (!comp || typeof comp !== 'object') continue;
+      const list = Array.isArray(data.allComposers) ? data.allComposers : [];
+      for (const comp of list) {
+        if (comp && typeof comp === 'object') composersMeta.push(comp);
+      }
+    }
+  }
+
+  if (composersMeta.length > 0) {
+    const globalDbPath = resolveCursorGlobalDbPath(filePath, cfg);
+    const globalStat = safeLstat(globalDbPath);
+    let globalDb = null;
+    let getKvStmt = null;
+    let rangeKvStmt = null;
+
+    if (globalStat && globalStat.isFile() && globalStat.size > 0) {
+      try {
+        globalDb = new DatabaseSync(globalDbPath, { readOnly: true, timeout: 3000 });
+        const kvTable = resolveCursorKvTable(globalDb);
+        if (kvTable) {
+          getKvStmt = globalDb.prepare(`SELECT value FROM "${kvTable}" WHERE key = ?`);
+          rangeKvStmt = globalDb.prepare(
+            `SELECT value FROM "${kvTable}" WHERE key >= ? AND key < ? ORDER BY key ASC LIMIT 500`
+          );
+        }
+      } catch (err) {
+        try { globalDb?.close(); } catch {}
+        throw err;
+      }
+    }
+
+    try {
+      for (const comp of composersMeta) {
         const compName = redactSecrets(String(comp.name || '')).trim();
         if (compName && !title) title = compName.replace(/\s+/g, ' ').slice(0, 120);
         const compTs = toIsoTime(comp.lastUpdatedAt || comp.createdAt) || fallbackIso;
-        const conv = Array.isArray(comp.conversation) ? comp.conversation : [];
-        for (const bubble of conv) {
-          if (!bubble || typeof bubble !== 'object') continue;
-          const rawText = bubble.text || '';
-          const cleaned = redactSecrets(cleanInjectedNoise(String(rawText))).trim();
-          if (!cleaned) continue;
-          const role = bubble.type === 1 ? 'user' : 'assistant';
-          const ts = toIsoTime(bubble.timestamp || bubble.createdAt) || compTs;
-          if (!startedAt || (ts && ts < startedAt)) startedAt = ts;
-          updatedAt = maxIso(updatedAt, ts);
-          seq += 1;
-          if (role === 'user') turnCount += 1;
-          if (!title && role === 'user') title = cleaned.replace(/\s+/g, ' ').slice(0, 120);
-          events.push({
-            seq,
-            role,
-            event_type: 'composer.conversation',
-            created_at: ts,
-            content: clipText(cleaned, 12000),
-            tool_names: '',
-            files_touched: extractFileMentions(cleaned).join('\n'),
-          });
+        const composerId = String(comp.composerId || comp.id || '').trim();
+
+        let loadedFromGlobal = false;
+        if (composerId && getKvStmt) {
+          const cdRow = getKvStmt.get(`composerData:${composerId}`);
+          if (cdRow?.value) {
+            let cdObj = null;
+            try { cdObj = JSON.parse(String(cdRow.value)); } catch {}
+            if (cdObj && typeof cdObj === 'object') {
+              const cdName = redactSecrets(String(cdObj.name || '')).trim();
+              if (cdName && !title) title = cdName.replace(/\s+/g, ' ').slice(0, 120);
+              const cdTs = toIsoTime(cdObj.lastUpdatedAt || cdObj.createdAt) || compTs;
+
+              const headers = Array.isArray(cdObj.fullConversationHeadersOnly) ? cdObj.fullConversationHeadersOnly : [];
+              if (headers.length > 0) {
+                loadedFromGlobal = true;
+                for (const h of headers) {
+                  const bid = String(h?.bubbleId || '').trim();
+                  if (!bid) continue;
+                  const bRow = getKvStmt.get(`bubbleId:${composerId}:${bid}`);
+                  if (!bRow?.value) continue;
+                  let bObj = null;
+                  try { bObj = JSON.parse(String(bRow.value)); } catch { continue; }
+                  if (!bObj || typeof bObj !== 'object') continue;
+                  const bType = bObj.type !== undefined ? bObj.type : h.type;
+                  const role = bType === 1 ? 'user' : 'assistant';
+                  const ts = toIsoTime(bObj.createdAt || bObj.timestamp) || cdTs;
+                  pushBubbleEvent(bObj.text || '', role, ts, 'composer.bubble');
+                }
+              } else if (Array.isArray(cdObj.conversation) && cdObj.conversation.length > 0) {
+                loadedFromGlobal = true;
+                for (const bubble of cdObj.conversation) {
+                  if (!bubble || typeof bubble !== 'object') continue;
+                  const role = bubble.type === 1 ? 'user' : 'assistant';
+                  const ts = toIsoTime(bubble.createdAt || bubble.timestamp) || cdTs;
+                  pushBubbleEvent(bubble.text || '', role, ts, 'composer.conversation');
+                }
+              }
+            }
+          }
+
+          // Fallback: indexed key-prefix scan for bubbleId:<composerId>:* if composerData header was absent
+          if (!loadedFromGlobal && rangeKvStmt) {
+            const prefix = `bubbleId:${composerId}:`;
+            const upper = `bubbleId:${composerId};`;
+            const bRows = rangeKvStmt.all(prefix, upper);
+            if (bRows.length > 0) {
+              loadedFromGlobal = true;
+              for (const bRow of bRows) {
+                if (!bRow?.value) continue;
+                let bObj = null;
+                try { bObj = JSON.parse(String(bRow.value)); } catch { continue; }
+                if (!bObj || typeof bObj !== 'object') continue;
+                const role = bObj.type === 1 ? 'user' : 'assistant';
+                const ts = toIsoTime(bObj.createdAt || bObj.timestamp) || compTs;
+                pushBubbleEvent(bObj.text || '', role, ts, 'composer.bubble');
+              }
+            }
+          }
+        }
+
+        // Legacy fallback: inline conversation array inside workspace composer.composerData
+        if (!loadedFromGlobal && Array.isArray(comp.conversation)) {
+          for (const bubble of comp.conversation) {
+            if (!bubble || typeof bubble !== 'object') continue;
+            const role = bubble.type === 1 ? 'user' : 'assistant';
+            const ts = toIsoTime(bubble.createdAt || bubble.timestamp) || compTs;
+            pushBubbleEvent(bubble.text || '', role, ts, 'composer.conversation');
+          }
         }
       }
+    } finally {
+      try { globalDb?.close(); } catch {}
     }
   }
 
@@ -888,19 +982,26 @@ function discoverSessionSources(cfg) {
   if (enabled.has('cursor')) {
     const cursorRoot = cfg.toolPaths.cursor?.sessionsDir;
     if (cursorRoot && fs.existsSync(cursorRoot)) {
+      const globalDbPath = cfg.toolPaths.cursor?.globalStorageDb
+        || path.resolve(cursorRoot, '..', 'globalStorage', 'state.vscdb');
+      const globalSt = safeLstat(globalDbPath);
+      const globalMtimeMs = (globalSt && globalSt.isFile()) ? globalSt.mtimeMs : 0;
       try {
         for (const d of fs.readdirSync(cursorRoot, { withFileTypes: true })) {
           if (!d.isDirectory()) continue;
           const dbFile = path.join(cursorRoot, d.name, 'state.vscdb');
           const st = safeLstat(dbFile);
           if (st && st.isFile() && st.size > 0) {
+            const effStat = globalMtimeMs > st.mtimeMs
+              ? { mtimeMs: globalMtimeMs, size: st.size }
+              : st;
             sources.push({
               tool: 'cursor',
               rawId: d.name,
               filePath: dbFile,
               sourceKey: normalizePathKey(dbFile),
               baseUid: `cursor:${d.name}`,
-              stat: st,
+              stat: effStat,
               supportsTail: false,
               parser: parseCursorWorkspaceDb,
             });
