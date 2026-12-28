@@ -68,6 +68,13 @@ assert.equal(expandHome('./data/mem.db', path.resolve('/opt/lm')), path.resolve(
 const starterCfg = loadConfig(path.resolve(__dirname, '..', 'config.example.json'));
 assert.deepEqual(starterCfg.knowledgeBases, [], 'config.example.json should default knowledgeBases to []');
 
+// Multi-line secret redaction must preserve line count so note line numbers stay aligned with the file
+const pemSample = 'line1\n-----BEGIN RSA PRIVATE KEY-----\nAAAAB3NzaC1yc2EAAAADAQAB\nBBBBDQYJKoZIhvcNAQEL\n-----END RSA PRIVATE KEY-----\nline6';
+const pemRedacted = redactSecrets(pemSample);
+assert.ok(pemRedacted.includes('[REDACTED_PRIVATE_KEY]'));
+assert.equal(pemRedacted.split('\n').length, pemSample.split('\n').length, 'Multi-line secret redaction must preserve line count');
+assert.ok(pemRedacted.split('\n')[5] === 'line6', 'Content after a redacted PEM block must stay on the same line number');
+
 // Short-term bigram index helpers: unigram + adjacent bigram tokens over letters/digits only
 const sTok = buildShortTokens('中A混排 ж!', 'Foo-Bar');
 const sTokList = sTok.split(' ');
@@ -144,8 +151,26 @@ try {
   const midPadding = 'padding line for large markdown document testing\n'.repeat(1200);
   writeFile('vault/02_Distilled/large-gotchas.md', `# 大型踩坑全集\n\n${midPadding}\n核心中段隐藏线索_MIDDLE_MARKER_998\n${midPadding}\n`);
   writeFile('vault/05_Projects/pay-wiki/pitfalls.md', '# Payments API 避坑指南\n\n超时重试必须区分可重试错误码。\n');
+  // Tiny-truncation KB: 4000-char limit keeps head verbatim but splices a marker before the tail
+  const tailPad = '说明文字填充行用于触发截断\n'.repeat(300);
+  writeFile('vault-small/small-trunc.md', `# 小限制截断笔记\n开头定位_HEAD_MARKER_555\n${tailPad}末尾定位_TAIL_MARKER_777\n`);
   writeFile('vault/00_Templates/note-template.md', '# Template should be skipped\n');
   const removableNote = writeFile('vault/02_Distilled/temp-note.md', '# 临时笔记\n待删内容。\n');
+  // Leading blank lines + multi-line PEM block must not shift match_line relative to the real file:
+  // marker sits on real file line 10 after the 4-line PEM block is line-preservingly redacted.
+  writeFile('vault/02_Distilled/line-aligned.md', [
+    '',
+    '',
+    '# 行号对齐笔记',
+    '',
+    '-----BEGIN RSA PRIVATE KEY-----',
+    'MIIEowIBAAKCAQEAsamplebodyline1',
+    'MIIEowIBAAKCAQEAsamplebodyline2',
+    '-----END RSA PRIVATE KEY-----',
+    '',
+    '秘密块之后的定位标记_LINE_ALIGN_OK',
+    '',
+  ].join('\n'));
 
   const dbPath = path.join(tmpRoot, 'data', 'test-memory.db');
   const cfgPath = writeFile('config.json', JSON.stringify({
@@ -173,6 +198,11 @@ try {
           { prefix: '05_Projects/', source: 'kb-repo-wiki' },
         ],
       },
+      {
+        path: path.join(tmpRoot, 'vault-small'),
+        defaultSource: 'kb-small',
+        maxChars: 4000,
+      },
     ],
   }, null, 2));
 
@@ -181,7 +211,7 @@ try {
   const s1 = syncAll({ config: cfg, full: true });
   assert.equal(s1.errors, 0);
   assert.equal(s1.updatedSessions, 7);
-  assert.equal(s1.updatedNotes, 5); // template skipped!
+  assert.equal(s1.updatedNotes, 7); // template skipped!
 
   // Tail-append test: append 1 complete turn + 1 half-written incomplete JSON line to q-sess-1.jsonl
   const qSessPath = path.join(tmpRoot, 'qoder', 'proj-b', 'q-sess-1.jsonl');
@@ -448,6 +478,25 @@ try {
     assert.equal(notePos.data.count, 1);
     assert.ok(notePos.data.notes[0].note_uid.startsWith('kb-distilled:'), `Expected note_uid, got: ${notePos.data.notes[0].note_uid}`);
     assert.equal(notePos.data.notes[0].match_line, 3, 'match_line must point to the line containing the first match');
+    // match_line stays aligned with the real file despite leading blank lines and a multi-line redacted PEM block
+    const alignPos = parseTool(await rpc('tools/call', { name: 'notes_search', arguments: { query: '秘密块之后的定位标记', source: 'kb-distilled' } }));
+    assert.equal(alignPos.data.count, 1);
+    assert.equal(alignPos.data.notes[0].match_line, 10, 'match_line must match raw file line numbering');
+    // Truncated notes: head matches map exactly; tail matches past the synthetic marker report null
+    const headPos = parseTool(await rpc('tools/call', { name: 'notes_search', arguments: { query: '大型踩坑', source: 'kb-distilled' } }));
+    assert.equal(headPos.data.count, 1);
+    assert.equal(headPos.data.notes[0].match_line, 1);
+    const midPos = parseTool(await rpc('tools/call', { name: 'notes_search', arguments: { query: 'MIDDLE_MARKER_998', source: 'kb-distilled' } }));
+    assert.equal(midPos.data.count, 1);
+    assert.equal(midPos.data.notes[0].match_line, 1204, 'Non-truncated long notes must map to exact file lines');
+    // Truly clipped note (maxChars=4000): head match maps exactly; tail match past the synthetic marker is null
+    const truncHead = parseTool(await rpc('tools/call', { name: 'notes_search', arguments: { query: 'HEAD_MARKER_555', source: 'kb-small' } }));
+    assert.equal(truncHead.data.count, 1);
+    assert.equal(truncHead.data.notes[0].content_truncated, true);
+    assert.equal(truncHead.data.notes[0].match_line, 2);
+    const truncTail = parseTool(await rpc('tools/call', { name: 'notes_search', arguments: { query: 'TAIL_MARKER_777', source: 'kb-small' } }));
+    assert.equal(truncTail.data.count, 1);
+    assert.equal(truncTail.data.notes[0].match_line, null, 'Tail matches after the synthetic truncation marker cannot map to file lines');
     const listedNotes = parseTool(await rpc('tools/call', { name: 'notes_search', arguments: { source: 'kb-distilled', limit: 3 } }));
     assert.ok(listedNotes.data.notes.every((n) => typeof n.note_uid === 'string' && n.match_line === null));
 

@@ -139,7 +139,7 @@ function decodeListCursor(raw) {
   throw new Error('Invalid cursor: pass the next_cursor value returned by a previous sessions_list call');
 }
 
-function firstMatchLine(content, terms) {
+function firstMatchLine(content, terms, { truncated = false } = {}) {
   if (!content || !terms?.length) return null;
   const low = content.toLowerCase();
   let best = -1;
@@ -150,6 +150,12 @@ function firstMatchLine(content, terms) {
     if (idx !== -1 && (best === -1 || idx < best)) best = idx;
   }
   if (best === -1) return null;
+  // Clipped notes keep their head verbatim but splice a synthetic marker before the tail; matches past
+  // the marker cannot be mapped back to file line numbers from stored text alone, so report null.
+  if (truncated) {
+    const marker = /\n\.\.\.\[truncated \d+ chars\]\.\.\.\n/.exec(low);
+    if (!marker || best > marker.index) return null;
+  }
   let line = 1;
   for (let i = 0; i < best; i++) if (low.charCodeAt(i) === 10) line += 1;
   return line;
@@ -645,7 +651,7 @@ function toolNotesSearch(args = {}, cfg) {
         file_path: r.file_path,
         updated_at: r.updated_at,
         content_truncated: Boolean(r.truncated),
-        match_line: terms.length ? firstMatchLine(r.content, terms) : null,
+        match_line: terms.length ? firstMatchLine(r.content, terms, { truncated: Boolean(r.truncated) }) : null,
         snippet: terms.length ? buildSnippet(r.content, terms, 220) : safeSliceStart(r.content, 320),
       })),
     };

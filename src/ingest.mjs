@@ -1147,6 +1147,8 @@ export function syncAll({ config = null, dbPath = null, full = false, maxAgeMs =
     const deleteNoteShort = db.prepare(`DELETE FROM notes_short_fts WHERE rowid = ?`);
     const insertNoteShort = db.prepare(`INSERT INTO notes_short_fts(rowid, tokens) VALUES (?, ?)`);
 
+    const notesAlignVer = db.prepare(`SELECT value FROM meta WHERE key = 'notes_line_aligned'`).get()?.value || '';
+    const notesNeedLineReindex = notesAlignVer !== '1';
     const { notes: noteSources, failedSources, warnings: noteWarnings } = discoverNoteSources(cfg);
     if (noteWarnings.length) warnings.push(...noteWarnings);
     const activeNoteUids = new Set();
@@ -1159,12 +1161,13 @@ export function syncAll({ config = null, dbPath = null, full = false, maxAgeMs =
       const maxChars = n.maxChars || cfg.noteMaxChars || DEFAULT_NOTE_MAX_CHARS;
       // Re-index any previously truncated note when effective maxChars increased (covers both 20KB & 80KB legacy limits)
       const needsLimitUpgrade = prev && prev.truncated === 1 && maxChars > (prev.max_chars_applied || 0);
-      if (!full && !needsLimitUpgrade && prev && prev.file_mtime_ms === mtime && prev.file_size === n.stat.size) continue;
+      if (!full && !needsLimitUpgrade && !notesNeedLineReindex && prev && prev.file_mtime_ms === mtime && prev.file_size === n.stat.size) continue;
       try {
         const raw = fs.readFileSync(n.filePath, 'utf8');
-        const cleaned = redactSecrets(raw).trim();
-        if (!cleaned) continue;
-        const bodyNoFm = cleaned.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
+        // Preserve leading lines so stored content stays line-aligned with the on-disk file (match_line = real file line).
+        const cleaned = redactSecrets(raw.replace(/^\uFEFF/, '')).trimEnd();
+        if (!cleaned.trim()) continue;
+        const bodyNoFm = cleaned.replace(/^(?:[ \t]*\r?\n)*---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
         const noteTitle = (bodyNoFm.match(/^#\s+(.+)$/m)?.[1] || path.basename(n.filePath, path.extname(n.filePath))).slice(0, 160);
         const repo = inferRepo(path.dirname(n.filePath), cleaned.slice(0, 600), cfg);
         const isTruncated = cleaned.length > maxChars ? 1 : 0;
@@ -1196,13 +1199,21 @@ export function syncAll({ config = null, dbPath = null, full = false, maxAgeMs =
     for (const [uid, row] of existingNotes.entries()) {
       if (failedSources.has(row.source)) continue;
       if (!activeNoteUids.has(uid)) {
-        deleteNoteShort.run(row.id);
-        deleteNote.run(uid);
-        deletedNotes += 1;
+        db.exec('BEGIN');
+        try {
+          deleteNoteShort.run(row.id);
+          deleteNote.run(uid);
+          db.exec('COMMIT');
+          deletedNotes += 1;
+        } catch {
+          try { db.exec('ROLLBACK'); } catch {}
+          errors += 1;
+        }
       }
     }
 
     const nowMs = Date.now();
+    db.prepare(`INSERT INTO meta(key, value) VALUES ('notes_line_aligned', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run();
     db.prepare(`INSERT INTO meta(key, value) VALUES ('last_sync_ms', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`).run(String(nowMs));
     db.prepare(`INSERT INTO meta(key, value) VALUES ('last_sync_iso', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`).run(new Date(nowMs).toISOString());
 
