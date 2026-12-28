@@ -379,11 +379,15 @@ npx -y bitter-memory-mcp --help           # 查看帮助
 - [x] `doctor` CLI 体检命令（`v0.5.0`）
 
 <details>
-<summary><strong>在 Glama / M8ven MCP 目录查看与试用</strong></summary>
+<summary><strong>在 MCP 目录查看与试用（Glama / M8ven / mcpservers.org）</strong></summary>
 
 可在 [Glama（`BigApple12138/local-memory-mcp`）](https://glama.ai/mcp/servers/BigApple12138/local-memory-mcp) 浏览工具定义与质量评分，或通过 [MCP Inspector](https://glama.ai/mcp/inspector) 在线试用。
 
 可在 [M8ven Trust Index（`local-memory-mcp`）](https://m8ven.ai/mcp/bigapple12138/local-memory-mcp) 查看独立代码安全评级。
+
+可在 [mcpservers.org（`local-memory-mcp`）](https://mcpservers.org/servers/bigapple12138/local-memory-mcp) 查看快速上手卡片。
+
+已发布至 [官方 MCP Registry](https://registry.modelcontextprotocol.io)，名称 `io.github.BigApple12138/local-memory-mcp`。
 
 </details>
 

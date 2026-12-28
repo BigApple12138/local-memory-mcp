@@ -379,11 +379,15 @@ npx -y bitter-memory-mcp --help           # Print CLI usage
 - [x] `doctor` CLI health check (`v0.5.0`)
 
 <details>
-<summary><strong>Explore on Glama / M8ven MCP Directories</strong></summary>
+<summary><strong>Explore on MCP Directories (Glama / M8ven / mcpservers.org)</strong></summary>
 
 Browse this server's tool definitions, check its quality score, or try it in [MCP Inspector](https://glama.ai/mcp/inspector) via its listing on [Glama (`BigApple12138/local-memory-mcp`)](https://glama.ai/mcp/servers/BigApple12138/local-memory-mcp).
 
 Check the independent code-security grading on [M8ven Trust Index (`local-memory-mcp`)](https://m8ven.ai/mcp/bigapple12138/local-memory-mcp).
+
+See the quick-start card on [mcpservers.org (`local-memory-mcp`)](https://mcpservers.org/servers/bigapple12138/local-memory-mcp).
+
+Published to the [official MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.BigApple12138/local-memory-mcp`.
 
 </details>
 
