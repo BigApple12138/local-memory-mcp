@@ -14,6 +14,7 @@ import { decodeMultiFrameZstd, syncAll } from '../src/ingest.mjs';
 import { loadConfig, expandHome } from '../src/config.mjs';
 import { openWriteDb } from '../src/schema.mjs';
 import { getStatus } from '../src/mcp-server.mjs';
+import { buildShortTokens, shortTermToken } from '../src/short-index.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const cliPath = path.resolve(__dirname, '..', 'bin', 'cli.mjs');
@@ -66,6 +67,30 @@ assert.equal(expandHome('./data/mem.db', path.resolve('/opt/lm')), path.resolve(
 // Starter config.example.json ships with zero external KB / Obsidian dependencies
 const starterCfg = loadConfig(path.resolve(__dirname, '..', 'config.example.json'));
 assert.deepEqual(starterCfg.knowledgeBases, [], 'config.example.json should default knowledgeBases to []');
+
+// Multi-line secret redaction must preserve line count so note line numbers stay aligned with the file
+const pemSample = 'line1\n-----BEGIN RSA PRIVATE KEY-----\nAAAAB3NzaC1yc2EAAAADAQAB\nBBBBDQYJKoZIhvcNAQEL\n-----END RSA PRIVATE KEY-----\nline6';
+const pemRedacted = redactSecrets(pemSample);
+assert.ok(pemRedacted.includes('[REDACTED_PRIVATE_KEY]'));
+assert.equal(pemRedacted.split('\n').length, pemSample.split('\n').length, 'Multi-line secret redaction must preserve line count');
+assert.ok(pemRedacted.split('\n')[5] === 'line6', 'Content after a redacted PEM block must stay on the same line number');
+
+// Short-term bigram index helpers: unigram + adjacent bigram tokens over letters/digits only
+const sTok = buildShortTokens('中A混排 ж!', 'Foo-Bar');
+const sTokList = sTok.split(' ');
+for (const tok of ['中', '中a', '混', 'ж', 'fo', 'oo', 'ba', 'ar']) {
+  assert.ok(sTokList.includes(tok), `buildShortTokens should include "${tok}", got: ${sTok}`);
+}
+for (const tok of ['ab', 'o-b']) {
+  assert.ok(!sTokList.includes(tok), `punctuation/whitespace must not create cross-boundary tokens: ${tok}`);
+}
+assert.ok(sTokList.every((t) => /^[\p{L}\p{N}]{1,2}$/u.test(t)), 'Every short-index token must be 1-2 word characters');
+assert.equal(shortTermToken('中A'), '中a', 'short terms are lowercased for case-insensitive matching');
+assert.equal(shortTermToken('Ж'), 'ж');
+assert.equal(shortTermToken('风'), '风');
+assert.equal(shortTermToken('中!'), null, 'symbol-containing short terms must fall back to the scan path');
+assert.equal(shortTermToken('abc'), null, '>=3 char terms belong to trigram FTS');
+assert.equal(buildShortTokens('!!!'), '', 'text with no word characters yields no tokens');
 
 console.log('Unit tests OK!');
 
@@ -126,8 +151,26 @@ try {
   const midPadding = 'padding line for large markdown document testing\n'.repeat(1200);
   writeFile('vault/02_Distilled/large-gotchas.md', `# 大型踩坑全集\n\n${midPadding}\n核心中段隐藏线索_MIDDLE_MARKER_998\n${midPadding}\n`);
   writeFile('vault/05_Projects/pay-wiki/pitfalls.md', '# Payments API 避坑指南\n\n超时重试必须区分可重试错误码。\n');
+  // Tiny-truncation KB: 4000-char limit keeps head verbatim but splices a marker before the tail
+  const tailPad = '说明文字填充行用于触发截断\n'.repeat(300);
+  writeFile('vault-small/small-trunc.md', `# 小限制截断笔记\n开头定位_HEAD_MARKER_555\n${tailPad}末尾定位_TAIL_MARKER_777\n`);
   writeFile('vault/00_Templates/note-template.md', '# Template should be skipped\n');
   const removableNote = writeFile('vault/02_Distilled/temp-note.md', '# 临时笔记\n待删内容。\n');
+  // Leading blank lines + multi-line PEM block must not shift match_line relative to the real file:
+  // marker sits on real file line 10 after the 4-line PEM block is line-preservingly redacted.
+  writeFile('vault/02_Distilled/line-aligned.md', [
+    '',
+    '',
+    '# 行号对齐笔记',
+    '',
+    '-----BEGIN RSA PRIVATE KEY-----',
+    'MIIEowIBAAKCAQEAsamplebodyline1',
+    'MIIEowIBAAKCAQEAsamplebodyline2',
+    '-----END RSA PRIVATE KEY-----',
+    '',
+    '秘密块之后的定位标记_LINE_ALIGN_OK',
+    '',
+  ].join('\n'));
 
   const dbPath = path.join(tmpRoot, 'data', 'test-memory.db');
   const cfgPath = writeFile('config.json', JSON.stringify({
@@ -155,6 +198,11 @@ try {
           { prefix: '05_Projects/', source: 'kb-repo-wiki' },
         ],
       },
+      {
+        path: path.join(tmpRoot, 'vault-small'),
+        defaultSource: 'kb-small',
+        maxChars: 4000,
+      },
     ],
   }, null, 2));
 
@@ -163,7 +211,7 @@ try {
   const s1 = syncAll({ config: cfg, full: true });
   assert.equal(s1.errors, 0);
   assert.equal(s1.updatedSessions, 7);
-  assert.equal(s1.updatedNotes, 5); // template skipped!
+  assert.equal(s1.updatedNotes, 7); // template skipped!
 
   // Tail-append test: append 1 complete turn + 1 half-written incomplete JSON line to q-sess-1.jsonl
   const qSessPath = path.join(tmpRoot, 'qoder', 'proj-b', 'q-sess-1.jsonl');
@@ -323,32 +371,51 @@ try {
     assert.equal(dshHit.data.count, 1);
     assert.equal(dshHit.data.hits[0].tool, 'dsh');
 
-    // CJK <3 char fallback (风控 matches both user and assistant turns in Qoder fixture)
+    // CJK <3 char bigram index path (风控 matches both user and assistant turns in Qoder fixture)
     const shortHit = parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: '风控' } }));
-    assert.equal(shortHit.data.mode, 'short-term-scan');
+    assert.equal(shortHit.data.mode, 'fts5-bigram');
     assert.equal(shortHit.data.count, 2);
+    assert.equal(shortHit.data.scanned_events, undefined, 'Indexed short search must not report a bounded scan');
     assert.ok(shortHit.data.hits.every((h) => h.tool === 'qoder'));
+
+    // 1-char indexed search (unigram tokens)
+    const oneCharHit = parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: '风' } }));
+    assert.equal(oneCharHit.data.mode, 'fts5-bigram');
+    assert.equal(oneCharHit.data.count, 2);
 
     // Mixed-script <3 char case-insensitive matching (中A -> 中a) AND non-ASCII Unicode folding (Ж -> ж)
     const mixedShort = parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: '中A' } }));
-    assert.equal(mixedShort.data.mode, 'short-term-scan');
+    assert.equal(mixedShort.data.mode, 'fts5-bigram');
     assert.equal(mixedShort.data.count, 1);
     const mixedFts = parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: '灰度发布 中A' } }));
-    assert.equal(mixedFts.data.mode, 'fts5-trigram');
+    assert.equal(mixedFts.data.mode, 'fts5-trigram+bigram');
     assert.equal(mixedFts.data.count, 1);
     const mixedNote = parseTool(await rpc('tools/call', { name: 'notes_search', arguments: { query: '中A', source: 'kb-distilled' } }));
     assert.equal(mixedNote.data.count, 1);
 
     const unicodeShort = parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: 'Ж' } }));
-    assert.equal(unicodeShort.data.mode, 'short-term-scan');
+    assert.equal(unicodeShort.data.mode, 'fts5-bigram');
     assert.equal(unicodeShort.data.count, 1);
     const unicodeFts = parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: '灰度发布 Ж' } }));
-    assert.equal(unicodeFts.data.mode, 'fts5-trigram');
+    assert.equal(unicodeFts.data.mode, 'fts5-trigram+bigram');
     assert.equal(unicodeFts.data.count, 1);
     const unicodeNote = parseTool(await rpc('tools/call', { name: 'notes_search', arguments: { query: 'Ж', source: 'kb-distilled' } }));
     assert.equal(unicodeNote.data.count, 1);
     const unicodeNoteFts = parseTool(await rpc('tools/call', { name: 'notes_search', arguments: { query: '唯一索引 Ж', source: 'kb-distilled' } }));
     assert.equal(unicodeNoteFts.data.count, 1);
+
+    // Symbol-containing short term falls back to bounded scan and preserves literal substring semantics
+    const symbolShort = parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: '（中' } }));
+    assert.equal(symbolShort.data.mode, 'short-term-scan');
+    assert.equal(symbolShort.data.count, 1);
+
+    // Short index follows tail append, rewrite replacement and deletion cleanup
+    const tailShort = parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: '续读' } }));
+    assert.equal(tailShort.data.mode, 'fts5-bigram');
+    assert.equal(tailShort.data.count, 1);
+    assert.equal(parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: '除标' } })).data.count, 0, 'Deleted session short tokens must be reclaimed');
+    assert.equal(parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: 'ZZ' } })).data.count, 1, 'Rewritten content must be re-indexed');
+    assert.equal(parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: 'YY' } })).data.count, 0, 'Replaced content short tokens must be dropped');
 
     // Verify short-term ordering uses idx_events_created without temp B-tree sort
     const eqp = parseTool(await rpc('tools/call', {
@@ -383,6 +450,55 @@ try {
     assert.equal(nanList.isError, false);
     assert.ok(nanList.data.count > 0 && nanList.data.count <= 20);
     assert.equal(parseTool(await rpc('tools/call', { name: 'sessions_list', arguments: { tool: 'unknown-tool' } })).isError, true);
+
+    // sessions_list cursor pagination walks every session exactly once
+    const allList = parseTool(await rpc('tools/call', { name: 'sessions_list', arguments: { limit: 100 } }));
+    assert.equal(allList.data.next_cursor, null, 'Single-page result must not return a next_cursor');
+    const seenUids = new Set();
+    let listCursor = null;
+    let listPages = 0;
+    for (;;) {
+      const page = parseTool(await rpc('tools/call', { name: 'sessions_list', arguments: { limit: 2, ...(listCursor ? { cursor: listCursor } : {}) } }));
+      assert.equal(page.isError, false);
+      for (const s of page.data.sessions) {
+        assert.ok(!seenUids.has(s.session_uid), `Duplicate session across pages: ${s.session_uid}`);
+        seenUids.add(s.session_uid);
+      }
+      listPages += 1;
+      listCursor = page.data.next_cursor;
+      if (!listCursor) break;
+      assert.ok(listPages < 20, 'Cursor pagination must terminate');
+    }
+    assert.equal(seenUids.size, allList.data.count, 'Paginated walk must cover every session');
+    assert.ok(listPages >= 2, 'limit=2 over the fixture sessions should require multiple pages');
+    assert.equal(parseTool(await rpc('tools/call', { name: 'sessions_list', arguments: { cursor: 'not-a-cursor' } })).isError, true);
+
+    // notes_search returns note_uid and 1-based match_line for precise note_read citations
+    const notePos = parseTool(await rpc('tools/call', { name: 'notes_search', arguments: { query: '唯一索引', source: 'kb-distilled' } }));
+    assert.equal(notePos.data.count, 1);
+    assert.ok(notePos.data.notes[0].note_uid.startsWith('kb-distilled:'), `Expected note_uid, got: ${notePos.data.notes[0].note_uid}`);
+    assert.equal(notePos.data.notes[0].match_line, 3, 'match_line must point to the line containing the first match');
+    // match_line stays aligned with the real file despite leading blank lines and a multi-line redacted PEM block
+    const alignPos = parseTool(await rpc('tools/call', { name: 'notes_search', arguments: { query: '秘密块之后的定位标记', source: 'kb-distilled' } }));
+    assert.equal(alignPos.data.count, 1);
+    assert.equal(alignPos.data.notes[0].match_line, 10, 'match_line must match raw file line numbering');
+    // Truncated notes: head matches map exactly; tail matches past the synthetic marker report null
+    const headPos = parseTool(await rpc('tools/call', { name: 'notes_search', arguments: { query: '大型踩坑', source: 'kb-distilled' } }));
+    assert.equal(headPos.data.count, 1);
+    assert.equal(headPos.data.notes[0].match_line, 1);
+    const midPos = parseTool(await rpc('tools/call', { name: 'notes_search', arguments: { query: 'MIDDLE_MARKER_998', source: 'kb-distilled' } }));
+    assert.equal(midPos.data.count, 1);
+    assert.equal(midPos.data.notes[0].match_line, 1204, 'Non-truncated long notes must map to exact file lines');
+    // Truly clipped note (maxChars=4000): head match maps exactly; tail match past the synthetic marker is null
+    const truncHead = parseTool(await rpc('tools/call', { name: 'notes_search', arguments: { query: 'HEAD_MARKER_555', source: 'kb-small' } }));
+    assert.equal(truncHead.data.count, 1);
+    assert.equal(truncHead.data.notes[0].content_truncated, true);
+    assert.equal(truncHead.data.notes[0].match_line, 2);
+    const truncTail = parseTool(await rpc('tools/call', { name: 'notes_search', arguments: { query: 'TAIL_MARKER_777', source: 'kb-small' } }));
+    assert.equal(truncTail.data.count, 1);
+    assert.equal(truncTail.data.notes[0].match_line, null, 'Tail matches after the synthetic truncation marker cannot map to file lines');
+    const listedNotes = parseTool(await rpc('tools/call', { name: 'notes_search', arguments: { source: 'kb-distilled', limit: 3 } }));
+    assert.ok(listedNotes.data.notes.every((n) => typeof n.note_uid === 'string' && n.match_line === null));
 
     // sessions_read window bounding
     const rd = parseTool(await rpc('tools/call', { name: 'sessions_read', arguments: { session_uid: 'codex:rollout-cx-1', from_seq: 'bad', to_seq: 999999, max_chars: 'bad' } }));
@@ -482,6 +598,48 @@ try {
     const missingKbStatus = getStatus(missingKbCfg, { forceSync: false });
     assert.equal(missingKbStatus.sessions_by_tool.reduce((acc, r) => acc + r.sessions, 0), 1);
     assert.equal(missingKbStatus.notes_by_source.length, 0);
+
+    // CLI doctor reports a healthy fixture environment and exits 0
+    const docRun = await new Promise((resolve, reject) => {
+      const p = spawn(process.execPath, ['--no-warnings', cliPath, 'doctor'], { env: { ...process.env, LOCAL_MEMORY_CONFIG: cfgPath } });
+      let out = '';
+      p.stdout.on('data', (d) => { out += d.toString(); });
+      p.on('error', reject);
+      p.on('close', (code) => resolve({ code, out }));
+    });
+    assert.equal(docRun.code, 0, `doctor should exit 0, stdout: ${docRun.out.slice(0, 400)}`);
+    const doc = JSON.parse(docRun.out);
+    assert.equal(doc.ok, true);
+    const docIds = new Set(doc.checks.map((c) => c.id));
+    for (const id of ['node', 'config', 'db-path', 'schema', 'short-index', 'tools', 'notes', 'db']) {
+      assert.ok(docIds.has(id), `doctor report missing check "${id}"`);
+    }
+    assert.equal(doc.checks.find((c) => c.id === 'short-index').status, 'ok');
+    assert.equal(doc.checks.find((c) => c.id === 'tools').status, 'ok');
+    assert.equal(doc.checks.find((c) => c.id === 'db').detail.events > 0, true);
+
+    // Schema v5 backfill: reopening a DB whose short index marker is missing rebuilds the index atomically
+    const migPath = path.join(tmpRoot, 'data', 'migrate-v5.db');
+    let migDb = openWriteDb(migPath);
+    migDb.prepare(`INSERT INTO sessions (session_uid, tool, raw_id, source_path) VALUES ('mig:s1', 'qoder', 'mig', 'x')`).run();
+    const migEventId = Number(migDb.prepare(`INSERT INTO events (session_uid, seq, role, content) VALUES ('mig:s1', 1, 'user', '迁移回填验证_ABC')`).run().lastInsertRowid);
+    const migNoteId = Number(migDb.prepare(`INSERT INTO notes (note_uid, source, title, file_path, content) VALUES ('kb-note:mig', 'kb-note', '标题回填', 'mig.md', '正文回填测试')`).run().lastInsertRowid);
+    migDb.exec(`DELETE FROM meta WHERE key = 'short_index_version'`);
+    migDb.close();
+    migDb = openWriteDb(migPath);
+    try {
+      const evHits = migDb.prepare(`SELECT rowid FROM events_short_fts WHERE events_short_fts MATCH ?`).all('"验证"').map((r) => r.rowid);
+      assert.deepEqual(evHits, [migEventId], 'Backfill must index pre-existing events');
+      const noteHits = migDb.prepare(`SELECT rowid FROM notes_short_fts WHERE notes_short_fts MATCH ?`).all('"回填"').map((r) => r.rowid);
+      assert.deepEqual(noteHits, [migNoteId], 'Backfill must index pre-existing notes');
+      assert.equal(migDb.prepare(`SELECT value FROM meta WHERE key = 'short_index_version'`).get()?.value, '1');
+      migDb.close();
+      migDb = openWriteDb(migPath);
+      const again = migDb.prepare(`SELECT rowid FROM events_short_fts WHERE events_short_fts MATCH ?`).all('"验证"').map((r) => r.rowid);
+      assert.deepEqual(again, [migEventId], 'Reopening must be idempotent (no duplicate postings)');
+    } finally {
+      try { migDb.close(); } catch {}
+    }
 
     console.log('\nALL ISOLATED 6-AGENT, KB, PROTOCOL & SECURITY TESTS PASSED!');
   } finally {
