@@ -380,6 +380,7 @@ npx -y bitter-memory-mcp --help           # Print CLI usage
 - [x] Indexed 1–2 char short-term search via compact FTS5 unigram+bigram index (`v0.5.0`)
 - [x] `sessions_list` cursor pagination + `note_uid` / `match_line` citations in `notes_search` (`v0.5.0`)
 - [x] `doctor` CLI health check (`v0.5.0`)
+- [x] Opt-in strict repo isolation mode with `defaultRepo` pinning and `cross_repo` escape hatch (`v0.6.0`)
 
 <details>
 <summary><strong>Explore on MCP Directories (Glama / M8ven / mcpservers.org)</strong></summary>
