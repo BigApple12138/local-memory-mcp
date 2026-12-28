@@ -8,7 +8,8 @@
     "antigravity",
     "qoder",
     "dsh",
-    "workbuddy"
+    "workbuddy",
+    "cursor"
   ],
   "toolPaths": {
     "claude-code": { "sessionsDir": "~/.claude/projects" },

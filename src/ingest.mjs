@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, DEFAULT_NOTE_MAX_CHARS } from './config.mjs';
 import { openWriteDb, openReadDb, ensureDbDir, SCHEMA_VERSION } from './schema.mjs';
@@ -627,6 +628,128 @@ function parseDshFile(filePath, stat, cfg) {
   );
 }
 
+function decodeFileUriToPath(uri) {
+  if (!uri || typeof uri !== 'string') return '';
+  const trimmed = uri.trim();
+  if (!trimmed.toLowerCase().startsWith('file://')) return trimmed;
+  try {
+    const u = new URL(trimmed);
+    let p = decodeURIComponent(u.pathname || '');
+    if (/^\/[A-Za-z]:\//.test(p)) p = p.slice(1);
+    return p;
+  } catch {
+    return trimmed.replace(/^file:\/\/\/?/i, '');
+  }
+}
+
+function parseCursorWorkspaceDb(filePath, stat, cfg) {
+  const rawId = path.basename(path.dirname(filePath));
+  let cwd = '';
+  const wsJsonPath = path.join(path.dirname(filePath), 'workspace.json');
+  try {
+    if (fs.existsSync(wsJsonPath)) {
+      const wsObj = JSON.parse(fs.readFileSync(wsJsonPath, 'utf8'));
+      const rawFolder = wsObj?.folder || wsObj?.workspace || '';
+      cwd = decodeFileUriToPath(String(rawFolder));
+    }
+  } catch {}
+
+  const events = [];
+  const warnings = [];
+  let title = '';
+  let startedAt = '';
+  let updatedAt = '';
+  let seq = 0;
+  let turnCount = 0;
+  const fallbackIso = toIsoTime(stat.mtimeMs);
+
+  let vscdb = null;
+  let rows = [];
+  try {
+    vscdb = new DatabaseSync(filePath, { readOnly: true, timeout: 3000 });
+    rows = vscdb.prepare(
+      `SELECT key, value FROM ItemTable WHERE key IN ('aiService.prompts', 'composer.composerData')`
+    ).all();
+  } catch (err) {
+    warnings.push(`cursor_db_read_error:${err.message}`);
+    return finalizeSession(
+      'cursor', rawId, filePath, stat,
+      { cwd, title, startedAt: fallbackIso, updatedAt: fallbackIso, turnCount: 0, events: [], lastSeq: 0 },
+      cfg,
+      { byteOffset: stat.size, headHash: '', warnings }
+    );
+  } finally {
+    try { vscdb?.close(); } catch {}
+  }
+
+  for (const row of rows) {
+    if (!row?.value) continue;
+    let data;
+    try { data = JSON.parse(String(row.value)); } catch { continue; }
+
+    if (row.key === 'aiService.prompts' && Array.isArray(data)) {
+      for (const item of data) {
+        const rawText = typeof item === 'string' ? item : (item?.text || '');
+        const cleaned = redactSecrets(cleanInjectedNoise(String(rawText))).trim();
+        if (!cleaned) continue;
+        const ts = toIsoTime(item?.timestamp || item?.createdAt) || fallbackIso;
+        if (!startedAt || (ts && ts < startedAt)) startedAt = ts;
+        updatedAt = maxIso(updatedAt, ts);
+        seq += 1;
+        turnCount += 1;
+        if (!title) title = cleaned.replace(/\s+/g, ' ').slice(0, 120);
+        events.push({
+          seq,
+          role: 'user',
+          event_type: 'aiService.prompts',
+          created_at: ts,
+          content: clipText(cleaned, 12000),
+          tool_names: '',
+          files_touched: extractFileMentions(cleaned).join('\n'),
+        });
+      }
+    } else if (row.key === 'composer.composerData' && data && typeof data === 'object') {
+      const composers = Array.isArray(data.allComposers) ? data.allComposers : [];
+      for (const comp of composers) {
+        if (!comp || typeof comp !== 'object') continue;
+        const compName = redactSecrets(String(comp.name || '')).trim();
+        if (compName && !title) title = compName.replace(/\s+/g, ' ').slice(0, 120);
+        const compTs = toIsoTime(comp.lastUpdatedAt || comp.createdAt) || fallbackIso;
+        const conv = Array.isArray(comp.conversation) ? comp.conversation : [];
+        for (const bubble of conv) {
+          if (!bubble || typeof bubble !== 'object') continue;
+          const rawText = bubble.text || '';
+          const cleaned = redactSecrets(cleanInjectedNoise(String(rawText))).trim();
+          if (!cleaned) continue;
+          const role = bubble.type === 1 ? 'user' : 'assistant';
+          const ts = toIsoTime(bubble.timestamp || bubble.createdAt) || compTs;
+          if (!startedAt || (ts && ts < startedAt)) startedAt = ts;
+          updatedAt = maxIso(updatedAt, ts);
+          seq += 1;
+          if (role === 'user') turnCount += 1;
+          if (!title && role === 'user') title = cleaned.replace(/\s+/g, ' ').slice(0, 120);
+          events.push({
+            seq,
+            role,
+            event_type: 'composer.conversation',
+            created_at: ts,
+            content: clipText(cleaned, 12000),
+            tool_names: '',
+            files_touched: extractFileMentions(cleaned).join('\n'),
+          });
+        }
+      }
+    }
+  }
+
+  return finalizeSession(
+    'cursor', rawId, filePath, stat,
+    { cwd, title, startedAt: startedAt || fallbackIso, updatedAt: updatedAt || fallbackIso, turnCount, events, lastSeq: seq },
+    cfg,
+    { byteOffset: stat.size, headHash: '', warnings }
+  );
+}
+
 function discoverProjectJsonlTool(tool, rootDir, lineParser, sources, failedTools) {
   if (!rootDir || !fs.existsSync(rootDir)) {
     failedTools.add(tool);
@@ -760,6 +883,35 @@ function discoverSessionSources(cfg) {
 
   if (enabled.has('workbuddy')) {
     discoverProjectJsonlTool('workbuddy', cfg.toolPaths.workbuddy?.sessionsDir, parseWorkBuddyLines, sources, failedTools);
+  }
+
+  if (enabled.has('cursor')) {
+    const cursorRoot = cfg.toolPaths.cursor?.sessionsDir;
+    if (cursorRoot && fs.existsSync(cursorRoot)) {
+      try {
+        for (const d of fs.readdirSync(cursorRoot, { withFileTypes: true })) {
+          if (!d.isDirectory()) continue;
+          const dbFile = path.join(cursorRoot, d.name, 'state.vscdb');
+          const st = safeLstat(dbFile);
+          if (st && st.isFile() && st.size > 0) {
+            sources.push({
+              tool: 'cursor',
+              rawId: d.name,
+              filePath: dbFile,
+              sourceKey: normalizePathKey(dbFile),
+              baseUid: `cursor:${d.name}`,
+              stat: st,
+              supportsTail: false,
+              parser: parseCursorWorkspaceDb,
+            });
+          }
+        }
+      } catch {
+        failedTools.add('cursor');
+      }
+    } else {
+      failedTools.add('cursor');
+    }
   }
 
   const uidCounts = new Map();

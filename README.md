@@ -123,7 +123,7 @@ flowchart LR
 ## Key Capabilities
 
 - **Zero External Dependencies**: Runs purely on **Node.js >= 22.15** built-in `node:sqlite`, `FTS5 (trigram)`, and `zlib.zstdDecompressSync`. No `npm install`, no Docker, no Python venv, no vector DB.
-- **6 Coding Agents Built In**:
+- **7 Coding Agents Built In**:
   | Agent | Default Log Path | Format & Extras |
   | :--- | :--- | :--- |
   | **Claude Code** | `~/.claude/projects/*/*.jsonl` | JSONL + `~/.claude/CLAUDE.md` |
@@ -132,6 +132,7 @@ flowchart LR
   | **Qoder** | `~/.qoder-cn/projects/*/*.jsonl`, `~/.qoder/projects/*/*.jsonl` | JSONL + `~/.qoder-cn/memory/*.md` |
   | **DSH** | `~/.dsh/sessions/*/*/session.v4.jsonl.zstd` | Concatenated multi-frame zstd frame-by-frame decoder |
   | **WorkBuddy** | `~/.workbuddy/projects/*/*.jsonl` | JSONL + `~/.workbuddy/memory/*.md` & `MEMORY.md` |
+  | **Cursor** | `%APPDATA%\Cursor\User\workspaceStorage\*\state.vscdb` (Win) / `~/Library/Application Support/Cursor/User/workspaceStorage/*/state.vscdb` (macOS) / `~/.config/Cursor/User/workspaceStorage/*/state.vscdb` (Linux) | Read-only `node:sqlite` (`aiService.prompts` + `composer.composerData`) + `workspace.json` repo inference |
 - **First-Class CJK + Latin Search**: `>= 3` Unicode code-point terms use `FTS5 trigram` (native Chinese/Japanese/Korean substring matching with zero tokenizer plugins); `1–2` char terms (like `AI`, `DB`, `风控`) are served from a compact `FTS5` unigram+bigram index (millisecond lookups even past 130k events, no scan cap); short terms containing punctuation or symbols fall back to a bounded case-insensitive scan; special characters (`foo-bar`, `/api/v1`) are safely quoted.
 - **Optional Local Markdown / Obsidian KB Fusion**: Works with zero external knowledge base out of the box (pure cross-agent session memory + each agent's built-in memory files — **no Obsidian required**). Optionally attach **any** local Markdown folder (project `docs/`, plain notes, Typora, Logseq, Notion exports, or Obsidian vaults) with optional folder-prefix rules, repo alias mapping, automatic stale-file reclamation, and line-range reading via `note_read`.
 - **Near-Real-Time Cross-Tool Sync**: Read queries perform a lock-free freshness check first (`0` write locks on cache hit); when stale (`> 20s`), an atomic cross-process lockfile coordinates a millisecond incremental sync. Growing append-only JSONL transcripts use O(delta) byte-offset tail-append guarded by dual 4 KB head/pre-cursor anchors (automatically falling back on truncation, rotation, or boundary rewrites; run `sync --full` to force a full rebuild).
@@ -300,7 +301,7 @@ Lookup order: `LOCAL_MEMORY_CONFIG` env → `<package-root>/config.json` (gitign
   "dbPath": "~/.local-memory/memory.db",
   "syncTtlMs": 20000,
   "noteMaxChars": 524288,
-  "enabledTools": ["claude-code", "codex", "antigravity", "qoder", "dsh", "workbuddy"],
+  "enabledTools": ["claude-code", "codex", "antigravity", "qoder", "dsh", "workbuddy", "cursor"],
   "toolPaths": {
     "claude-code": { "sessionsDir": "~/.claude/projects" },
     "qoder": { "sessionsDirs": ["~/.qoder-cn/projects", "~/.qoder/projects"] }

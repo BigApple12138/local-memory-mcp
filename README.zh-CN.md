@@ -123,7 +123,7 @@ flowchart LR
 ## 核心亮点
 
 - **真正零依赖**：只用 **Node.js >= 22.15** 内置的 `node:sqlite`、`FTS5 (trigram)` 与 `zlib.zstdDecompressSync`。无需 `npm install`、无需 Docker、无需 Python 环境或向量数据库。
-- **开箱支持 6 大编程 Agent**：
+- **开箱支持 7 大编程 Agent**：
   | 工具 | 默认日志路径 | 格式与附带记忆 |
   | :--- | :--- | :--- |
   | **Claude Code** | `~/.claude/projects/*/*.jsonl` | JSONL + `~/.claude/CLAUDE.md` |
@@ -132,6 +132,7 @@ flowchart LR
   | **Qoder** | `~/.qoder-cn/projects/*/*.jsonl`、`~/.qoder/projects/*/*.jsonl` | JSONL + `~/.qoder-cn/memory/*.md` |
   | **DSH** | `~/.dsh/sessions/*/*/session.v4.jsonl.zstd` | 多帧拼接 zstd 逐帧无损解码 |
   | **WorkBuddy** | `~/.workbuddy/projects/*/*.jsonl` | JSONL + `~/.workbuddy/memory/*.md` 与 `MEMORY.md` |
+  | **Cursor** | `%APPDATA%\Cursor\User\workspaceStorage\*\state.vscdb`（Win）/ `~/Library/Application Support/Cursor/User/workspaceStorage/*/state.vscdb`（macOS）/ `~/.config/Cursor/User/workspaceStorage/*/state.vscdb`（Linux） | 原生只读 `node:sqlite`（`aiService.prompts` + `composer.composerData`）+ `workspace.json` 项目归属 |
 - **原生中文 + 英文精准检索**：`>= 3` 字词走 SQLite `FTS5 trigram` 毫秒级倒排索引（免装中文分词器）；`1~2` 字短词（如 `AI`、`DB`、`风控`）由紧凑的 `FTS5` 单字+双字索引直接命中（13 万+ 事件仍毫秒级，无扫描上限）；含标点/符号的短词退回有界大小写不敏感扫描；连字符/路径等特殊字符安全转义不报错。
 - **可选融合任意本地 Markdown / Obsidian 知识库**：完全**不依赖 Obsidian**，不配任何外部知识库也能零配置用满跨 Agent 会话记忆与各工具自带记忆文件；需要挂载笔记时，指向任意本地 Markdown 文件夹（项目 `docs/`、普通笔记目录、Typora、Logseq、Notion 导出或 Obsidian 仓库均可）即可，支持按目录前缀自定义 `source` 标签、配置仓库别名映射、自动清理已删文件，并通过 `note_read` 按行穿透长文档原文。
 - **近实时、零锁争用**：读查询先走无写锁 `isSyncFresh()` 判定（缓存命中 0 写锁）；超过 20s TTL 时由跨进程互斥锁协调毫秒级增量同步。活跃追加写 JSONL 日志走 O(delta) 字节偏移尾部续读，并以首部 4 KB + 游标前 4 KB 双锚点校验防截断/轮转/边界改写（如需对大文件中间篡改强制全量重建，可执行 `sync --full`）。
@@ -300,7 +301,7 @@ args = ["-y", "bitter-memory-mcp"]
   "dbPath": "~/.local-memory/memory.db",
   "syncTtlMs": 20000,
   "noteMaxChars": 524288,
-  "enabledTools": ["claude-code", "codex", "antigravity", "qoder", "dsh", "workbuddy"],
+  "enabledTools": ["claude-code", "codex", "antigravity", "qoder", "dsh", "workbuddy", "cursor"],
   "toolPaths": {
     "claude-code": { "sessionsDir": "~/.claude/projects" },
     "qoder": { "sessionsDirs": ["~/.qoder-cn/projects", "~/.qoder/projects"] }
