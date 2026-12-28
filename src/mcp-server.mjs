@@ -702,11 +702,13 @@ function toolSessionsQuery(args = {}, cfg) {
   }
 }
 
+// readOnlyHint is false because every tool lazily syncs the local SQLite index (writes + prunes stale cache rows);
+// source logs, notes and KB files are still opened read-only and never modified.
 const TOOLS = [
   {
     name: 'memory_status',
     description: 'Show sync status, database size, and session/event/note counts across all enabled local coding agents and configured Markdown/Obsidian knowledge bases.',
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',
       properties: {
@@ -717,7 +719,7 @@ const TOOLS = [
   {
     name: 'sessions_list',
     description: 'List recent sessions across local coding agents (Claude Code, Codex, Antigravity, Qoder, DSH, WorkBuddy) with titles, repos, timestamps, turn counts, and previews.',
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',
       properties: {
@@ -733,7 +735,7 @@ const TOOLS = [
   {
     name: 'sessions_search',
     description: 'Full-text search across immutable raw session event logs of all enabled local coding agents (CJK & Latin supported via SQLite FTS5 trigram + short-term fallback). Returns high-scent snippets with session_uid and seq pointers for follow-up via sessions_read.',
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',
       required: ['query'],
@@ -750,7 +752,7 @@ const TOOLS = [
   {
     name: 'sessions_read',
     description: 'Read verbatim turns/events from a specific session by session_uid and seq range (from_seq..to_seq). Use after sessions_search or sessions_list to inspect exact original wording and decisions.',
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',
       required: ['session_uid'],
@@ -765,7 +767,7 @@ const TOOLS = [
   {
     name: 'notes_search',
     description: 'Search configured Markdown/Obsidian Knowledge Bases (domain concepts, repo wikis, architecture docs, policies, personal notes) and tool memory files. Call proactively when a task involves domain concepts, project architecture/pitfalls, or prior notes.',
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',
       properties: {
@@ -779,7 +781,7 @@ const TOOLS = [
   {
     name: 'note_read',
     description: 'Read verbatim lines of an indexed Markdown note from configured Knowledge Bases or tool memories by file_path (returned by notes_search). Enforces symlink and root-directory sandboxing.',
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',
       required: ['file_path'],
@@ -794,7 +796,7 @@ const TOOLS = [
   {
     name: 'sessions_query',
     description: 'Execute a bounded read-only SQL query against the local SQLite database. Streams at most max_rows (<=200) without full-table materialization. Tables: sessions, events, events_fts, notes, notes_fts.',
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',
       required: ['sql'],

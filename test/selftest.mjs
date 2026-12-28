@@ -301,8 +301,9 @@ try {
       for (const hint of ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint']) {
         assert.equal(typeof t.annotations?.[hint], 'boolean', `${t.name} must declare boolean annotations.${hint}`);
       }
-      assert.equal(t.annotations.readOnlyHint, true, `${t.name} is read-only`);
-      assert.equal(t.annotations.destructiveHint, false, `${t.name} is non-destructive`);
+      assert.equal(t.annotations.readOnlyHint, false, `${t.name} auto-syncs the local index, so it is not read-only`);
+      assert.equal(t.annotations.destructiveHint, false, `${t.name} must not be destructive`);
+      assert.equal(t.annotations.idempotentHint, true, `${t.name} must be idempotent`);
       assert.equal(t.annotations.openWorldHint, false, `${t.name} must not reach the network`);
     }
 
