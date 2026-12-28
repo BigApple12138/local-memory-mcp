@@ -954,7 +954,7 @@ const TOOLS = [
   },
   {
     name: 'sessions_list',
-    description: 'List recent sessions across local coding agents (Claude Code, Codex, Antigravity, Qoder, DSH, WorkBuddy) with titles, repos, timestamps, turn counts, and previews. Paginate with the returned next_cursor.',
+    description: 'List recent sessions across local coding agents (Claude Code, Codex, Antigravity, Qoder, DSH, WorkBuddy, Cursor) with titles, repos, timestamps, turn counts, and previews. Paginate with the returned next_cursor.',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',

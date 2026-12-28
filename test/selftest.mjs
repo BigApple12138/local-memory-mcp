@@ -1,10 +1,11 @@
 // 100% isolated, deterministic test suite for local-memory-mcp.
-// Generates synthetic fixtures for all 6 supported agents + a mock Obsidian KB in os.tmpdir().
+// Generates synthetic fixtures for all 7 supported agents + a mock Obsidian KB in os.tmpdir().
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import readline from 'node:readline';
@@ -94,8 +95,8 @@ assert.equal(buildShortTokens('!!!'), '', 'text with no word characters yields n
 
 console.log('Unit tests OK!');
 
-// ================= 2. SYNTHETIC 6-AGENT + OBSIDIAN FIXTURES =================
-console.log('--- 2. Creating isolated 6-agent + KB fixtures ---');
+// ================= 2. SYNTHETIC 7-AGENT + OBSIDIAN FIXTURES =================
+console.log('--- 2. Creating isolated 7-agent + KB fixtures ---');
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'local-memory-test-'));
 const writeFile = (rel, content) => {
@@ -144,6 +145,62 @@ try {
     JSON.stringify({ type: 'message', role: 'assistant', timestamp: 1766280002000, cwd: '/work/payments-api', content: [{ type: 'output_text', text: '补偿队列每 5 分钟重试一次。' }] }),
   ].join('\n'));
 
+  // 7) Cursor (realistic workspaceStorage state.vscdb metadata + globalStorage cursorDiskKV bubbleId:*)
+  writeFile('cursor/workspaceStorage/ws-cursor-1/workspace.json', JSON.stringify({ folder: 'file:///work/payments-api' }));
+  const cursorWsDbPath = path.join(tmpRoot, 'cursor', 'workspaceStorage', 'ws-cursor-1', 'state.vscdb');
+  const cdb = new DatabaseSync(cursorWsDbPath);
+  try {
+    cdb.exec('CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)');
+    const insCursor = cdb.prepare('INSERT INTO ItemTable (key, value) VALUES (?, ?)');
+    insCursor.run('aiService.prompts', JSON.stringify([
+      { text: 'Cursor 排查分布式锁续期失败，密码：CursorSecret999', timestamp: 1766290000000 },
+    ]));
+    insCursor.run('composer.composerData', JSON.stringify({
+      allComposers: [
+        {
+          composerId: 'comp-lock-1',
+          name: '分布式锁续期排查',
+          createdAt: 1766290001000,
+          lastUpdatedAt: 1766290005000,
+        },
+      ],
+    }));
+  } finally {
+    cdb.close();
+  }
+  const cursorGlobalDbPath = path.join(tmpRoot, 'cursor', 'globalStorage', 'state.vscdb');
+  fs.mkdirSync(path.dirname(cursorGlobalDbPath), { recursive: true });
+  const gdb = new DatabaseSync(cursorGlobalDbPath);
+  try {
+    gdb.exec('CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value TEXT)');
+    const insKv = gdb.prepare('INSERT INTO cursorDiskKV (key, value) VALUES (?, ?)');
+    insKv.run('composerData:comp-lock-1', JSON.stringify({
+      _v: 3,
+      composerId: 'comp-lock-1',
+      name: '分布式锁续期排查',
+      createdAt: 1766290001000,
+      lastUpdatedAt: 1766290005000,
+      fullConversationHeadersOnly: [
+        { bubbleId: 'b-1', type: 1 },
+        { bubbleId: 'b-2', type: 2 },
+      ],
+    }));
+    insKv.run('bubbleId:comp-lock-1:b-1', JSON.stringify({
+      _v: 3,
+      type: 1,
+      text: '检查 Redisson watchdog 续期配置，密钥＝BubbleSecret888',
+      createdAt: 1766290002000,
+    }));
+    insKv.run('bubbleId:comp-lock-1:b-2', JSON.stringify({
+      _v: 3,
+      type: 2,
+      text: '已修复 payments-api 的锁超时参数，改了 src/lock.mjs。',
+      createdAt: 1766290005000,
+    }));
+  } finally {
+    gdb.close();
+  }
+
   // 7) Synthetic Obsidian Knowledge Base (including 120 KB note, ..hidden.md edge case, and sibling vault-evil outside root)
   const kbDistilled = writeFile('vault/02_Distilled/idempotency.md', '# 幂等性设计规范\n\n所有写接口必须携带幂等键并落地唯一索引（中a混排标记 ж）。\n密码：NeverLeakMe123\n');
   const kbDotHidden = writeFile('vault/02_Distilled/..hidden.md', '# 点开头合法笔记\n验证 rel !== ".." 不会误拦。\n');
@@ -177,7 +234,7 @@ try {
   const cfgPath = writeFile('config.json', JSON.stringify({
     dbPath,
     syncTtlMs: 60000,
-    enabledTools: ['claude-code', 'codex', 'antigravity', 'qoder', 'dsh', 'workbuddy'],
+    enabledTools: ['claude-code', 'codex', 'antigravity', 'qoder', 'dsh', 'workbuddy', 'cursor'],
     toolPaths: {
       'claude-code': { sessionsDir: path.join(tmpRoot, 'claude'), noteDirs: [], noteFiles: [] },
       codex: { sessionsDir: path.join(tmpRoot, 'codex'), noteDirs: [], noteFiles: [] },
@@ -185,6 +242,7 @@ try {
       qoder: { sessionsDirs: [path.join(tmpRoot, 'qoder')], noteDirs: [], noteFiles: [] },
       dsh: { sessionsDir: path.join(tmpRoot, 'dsh'), noteDirs: [], noteFiles: [] },
       workbuddy: { sessionsDir: path.join(tmpRoot, 'workbuddy'), noteDirs: [], noteFiles: [] },
+      cursor: { sessionsDir: path.join(tmpRoot, 'cursor', 'workspaceStorage'), noteDirs: [], noteFiles: [] },
     },
     knownRepos: ['payments-api', 'web-console'],
     repoAliases: { 'pay-wiki': 'payments-api' },
@@ -211,7 +269,7 @@ try {
   const cfg = loadConfig(cfgPath);
   const s1 = syncAll({ config: cfg, full: true });
   assert.equal(s1.errors, 0);
-  assert.equal(s1.updatedSessions, 7);
+  assert.equal(s1.updatedSessions, 8);
   assert.equal(s1.updatedNotes, 8); // template skipped!
 
   // Tail-append test: append 1 complete turn + 1 half-written incomplete JSON line to q-sess-1.jsonl
@@ -356,11 +414,21 @@ try {
       assert.equal(t.annotations.openWorldHint, false, `${t.name} must not reach the network`);
     }
 
-    // Status: all 6 agents present!
+    // Status: all 7 agents present (including Cursor)!
     const status = parseTool(await rpc('tools/call', { name: 'memory_status', arguments: {} }));
     assert.equal(status.isError, false);
     const tools = status.data.sessions_by_tool.map((r) => r.tool).sort();
-    assert.deepEqual(tools, ['antigravity', 'claude-code', 'codex', 'dsh', 'qoder', 'workbuddy']);
+    assert.deepEqual(tools, ['antigravity', 'claude-code', 'codex', 'cursor', 'dsh', 'qoder', 'workbuddy']);
+
+    // Cursor adapter: search (globalStorage cursorDiskKV bubbleId:*), repo inference, read, and secret redaction
+    const cursorHit = parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: 'Redisson', tool: 'cursor' } }));
+    assert.equal(cursorHit.data.count, 1);
+    assert.equal(cursorHit.data.hits[0].tool, 'cursor');
+    assert.equal(cursorHit.data.hits[0].repo, 'payments-api');
+    const cursorRead = parseTool(await rpc('tools/call', { name: 'sessions_read', arguments: { session_uid: 'cursor:ws-cursor-1' } }));
+    assert.equal(cursorRead.isError, false);
+    assert.equal(cursorRead.data.events.length, 3);
+    assert.ok(cursorRead.data.events.every((e) => !e.content.includes('CursorSecret999') && !e.content.includes('BubbleSecret888')), 'Cursor secrets must be redacted');
 
     // Deleted session must not appear
     const delSearch = parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: 'UNIQUE_DEL' } }));
@@ -555,6 +623,19 @@ try {
     }
 
     assert.equal(stderrBuf.trim(), '', `Expected clean stderr, got: ${stderrBuf}`);
+
+    // Regression: unreadable/locked Cursor state.vscdb must NOT delete previously indexed session/events
+    const cursorBackup = fs.readFileSync(cursorWsDbPath);
+    try {
+      fs.writeFileSync(cursorWsDbPath, 'NOT_A_VALID_SQLITE_DB_SIMULATING_LOCK_OR_CORRUPTION');
+      const sCursorErr = syncAll({ config: cfg, full: false });
+      assert.ok(sCursorErr.errors >= 1, 'Unreadable Cursor DB must record an error');
+      const preserved = parseTool(await rpc('tools/call', { name: 'sessions_read', arguments: { session_uid: 'cursor:ws-cursor-1' } }));
+      assert.equal(preserved.isError, false, 'Previously indexed Cursor session must be preserved on read error');
+      assert.equal(preserved.data.events.length, 3, 'Previously indexed Cursor events must not be deleted on read error');
+    } finally {
+      fs.writeFileSync(cursorWsDbPath, cursorBackup);
+    }
 
     // Zero-KB & missing-KB-path regression: works cleanly with no Obsidian / no knowledgeBases
     const noKbDb = path.join(tmpRoot, 'data', 'no-kb.db');
@@ -755,7 +836,7 @@ try {
       assert.equal(sqAllowed.isError, false);
     });
 
-    console.log('\nALL ISOLATED 6-AGENT, KB, PROTOCOL, STRICT-REPO & SECURITY TESTS PASSED!');
+    console.log('\nALL ISOLATED 7-AGENT, KB, PROTOCOL, STRICT-REPO & SECURITY TESTS PASSED!');
   } finally {
     child.stdin.end();
     child.kill();

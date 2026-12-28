@@ -5,7 +5,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 export const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const DEFAULT_TOOLS = ['claude-code', 'codex', 'antigravity', 'qoder', 'dsh', 'workbuddy'];
+export const DEFAULT_TOOLS = ['claude-code', 'codex', 'antigravity', 'qoder', 'dsh', 'workbuddy', 'cursor'];
 export const DEFAULT_NOTE_MAX_CHARS = 524288; // 512 KB full-text indexing (avoids mid-doc blind spots)
 
 export function expandHome(p, baseDir = '') {
@@ -20,6 +20,18 @@ export function expandHome(p, baseDir = '') {
     return path.resolve(baseDir, trimmed);
   }
   return path.resolve(trimmed);
+}
+
+function defaultCursorWorkspaceStorage(home) {
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA ? expandHome(process.env.APPDATA) : path.join(home, 'AppData', 'Roaming');
+    return path.join(appData, 'Cursor', 'User', 'workspaceStorage');
+  }
+  if (process.platform === 'darwin') {
+    return path.join(home, 'Library', 'Application Support', 'Cursor', 'User', 'workspaceStorage');
+  }
+  const xdg = process.env.XDG_CONFIG_HOME ? expandHome(process.env.XDG_CONFIG_HOME) : path.join(home, '.config');
+  return path.join(xdg, 'Cursor', 'User', 'workspaceStorage');
 }
 
 export function normalizeRepoName(rawName, repoAliases = {}) {
@@ -74,6 +86,11 @@ function defaultToolPaths(home) {
       noteDirs: [path.join(home, '.workbuddy', 'memory')],
       noteFiles: [path.join(home, '.workbuddy', 'MEMORY.md')],
     },
+    cursor: {
+      sessionsDir: defaultCursorWorkspaceStorage(home),
+      noteDirs: [],
+      noteFiles: [],
+    },
   };
 }
 
@@ -105,6 +122,9 @@ function mergeToolPaths(defaults, overrides = {}, baseDir = '') {
     }
     if (Array.isArray(ov.noteDirs)) out.noteDirs = ov.noteDirs.filter(Boolean).map((p) => expandHome(p, baseDir));
     if (Array.isArray(ov.noteFiles)) out.noteFiles = ov.noteFiles.filter(Boolean).map((p) => expandHome(p, baseDir));
+    if (ov.globalStorageDb !== undefined) {
+      out.globalStorageDb = ov.globalStorageDb ? expandHome(ov.globalStorageDb, baseDir) : '';
+    }
     merged[tool] = out;
   }
   return merged;
