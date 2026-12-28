@@ -5,6 +5,7 @@ import os from 'node:os';
 import { PROJECT_ROOT, loadConfig, expandHome } from '../src/config.mjs';
 import { syncAll } from '../src/ingest.mjs';
 import { startMcpServer, getStatus } from '../src/mcp-server.mjs';
+import { runDoctor } from '../src/doctor.mjs';
 
 const args = process.argv.slice(2);
 const first = args[0] || 'serve';
@@ -17,6 +18,7 @@ Usage:
   bitter-memory-mcp [serve]               Start stdio MCP server (default)
   bitter-memory-mcp sync [--full]         Run incremental (or full) ingestion
   bitter-memory-mcp status                Print indexed session/event/note statistics
+  bitter-memory-mcp doctor                Inspect runtime, config, DB and data-source paths (exit 1 on failures)
   bitter-memory-mcp init-config [path]    Create a starter config.json (default: ~/.local-memory/config.json)
   bitter-memory-mcp --help                Show this help
 
@@ -46,6 +48,19 @@ if (cmd === 'serve') {
   console.log(JSON.stringify(syncAll({ full }), null, 2));
 } else if (cmd === 'status') {
   console.log(JSON.stringify(getStatus(loadConfig(), { forceSync: false }), null, 2));
+} else if (cmd === 'doctor') {
+  let report;
+  try {
+    report = runDoctor(loadConfig());
+  } catch (err) {
+    report = {
+      ok: false,
+      summary: { ok: 0, warn: 0, fail: 1 },
+      checks: [{ id: 'config', status: 'fail', message: `Failed to load config: ${err.message}` }],
+    };
+  }
+  console.log(JSON.stringify(report, null, 2));
+  process.exit(report.ok ? 0 : 1);
 } else if (cmd === 'init-config') {
   const rawTarget = args[1];
   if (rawTarget && rawTarget.startsWith('-')) {

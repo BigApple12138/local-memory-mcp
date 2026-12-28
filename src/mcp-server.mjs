@@ -7,12 +7,13 @@ import { loadConfig, DEFAULT_TOOLS, PROJECT_ROOT } from './config.mjs';
 import { openReadDb } from './schema.mjs';
 import { syncAll, isSyncFresh, getAllowedNoteRoots } from './ingest.mjs';
 import { MAX_NOTE_FILE_BYTES, redactSecrets, safeSliceStart, normalizeDateBound, normalizePathKey } from './redact.mjs';
+import { shortTermToken, SHORT_INDEX_VERSION } from './short-index.mjs';
 
 const PKG_VERSION = (() => {
   try {
-    return JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8')).version || '0.4.2';
+    return JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8')).version || '0.5.0';
   } catch {
-    return '0.4.2';
+    return '0.5.0';
   }
 })();
 
@@ -112,6 +113,46 @@ function parseQueryTerms(query) {
     .map((s) => s.trim())
     .filter(Boolean)
     .slice(0, 8);
+}
+
+function shortIndexReady(db, tableName) {
+  try {
+    const ver = db.prepare(`SELECT value FROM meta WHERE key = 'short_index_version'`).get()?.value;
+    if (ver !== SHORT_INDEX_VERSION) return false;
+    return Boolean(db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(tableName));
+  } catch {
+    return false;
+  }
+}
+
+function encodeListCursor(row) {
+  return Buffer.from(JSON.stringify([row.updated_at || '', row.session_uid]), 'utf8').toString('base64url');
+}
+
+function decodeListCursor(raw) {
+  try {
+    const parsed = JSON.parse(Buffer.from(String(raw), 'base64url').toString('utf8'));
+    if (Array.isArray(parsed) && parsed.length === 2 && parsed.every((v) => typeof v === 'string')) {
+      return { updatedAt: parsed[0], sessionUid: parsed[1] };
+    }
+  } catch {}
+  throw new Error('Invalid cursor: pass the next_cursor value returned by a previous sessions_list call');
+}
+
+function firstMatchLine(content, terms) {
+  if (!content || !terms?.length) return null;
+  const low = content.toLowerCase();
+  let best = -1;
+  for (const t of terms) {
+    const tl = String(t).toLowerCase();
+    if (!tl) continue;
+    const idx = low.indexOf(tl);
+    if (idx !== -1 && (best === -1 || idx < best)) best = idx;
+  }
+  if (best === -1) return null;
+  let line = 1;
+  for (let i = 0; i < best; i++) if (low.charCodeAt(i) === 10) line += 1;
+  return line;
 }
 
 function charLen(str) {
@@ -220,20 +261,32 @@ function toolSessionsList(args = {}, cfg) {
     const kw = `%${String(args.keyword)}%`;
     params.push(kw, kw, kw);
   }
+  if (args.cursor !== undefined && args.cursor !== null && args.cursor !== '') {
+    if (typeof args.cursor !== 'string') throw new Error('Invalid cursor: must be a string');
+    const cursor = decodeListCursor(args.cursor);
+    where.push('(updated_at < ? OR (updated_at = ? AND session_uid > ?))');
+    params.push(cursor.updatedAt, cursor.updatedAt, cursor.sessionUid);
+  }
 
   const sql = `
     SELECT session_uid, tool, repo, title, started_at, updated_at, turn_count, event_count, preview
     FROM sessions
     ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-    ORDER BY updated_at DESC
+    ORDER BY updated_at DESC, session_uid ASC
     LIMIT ?
   `;
-  params.push(limit);
+  params.push(limit + 1);
 
   const db = openReadDb(cfg.dbPath);
   try {
-    const rows = db.prepare(sql).all(...params);
-    const out = { count: rows.length, sessions: rows };
+    const fetched = db.prepare(sql).all(...params);
+    const hasMore = fetched.length > limit;
+    const rows = hasMore ? fetched.slice(0, limit) : fetched;
+    const out = {
+      count: rows.length,
+      sessions: rows,
+      next_cursor: hasMore && rows.length ? encodeListCursor(rows[rows.length - 1]) : null,
+    };
     if (syncRes?.errors > 0 || syncRes?.error) out.sync_warning = syncRes;
     return out;
   } finally {
@@ -271,23 +324,35 @@ function toolSessionsSearch(args = {}, cfg) {
     let rows = [];
     let scannedEvents = 0;
     let scanCapped = false;
+    let shortIndexed = false;
+
+    const shortTokens = shortTerms.map(shortTermToken);
+    const shortViaIndex = shortTerms.length > 0
+      && shortTokens.every(Boolean)
+      && shortIndexReady(db, 'events_short_fts');
 
     if (longTerms.length > 0) {
       const where = [...baseWhere];
       const params = [...baseParams];
+      const matchExpr = longTerms.map(escapeFtsPhrase).join(' AND ');
       const jsShortTerms = [];
-      for (const st of shortTerms) {
-        if (hasNonAsciiCase(st)) {
-          jsShortTerms.push(st.toLowerCase());
-        } else if (hasCaseDistinction(st)) {
-          where.push('(instr(lower(e.content), lower(?)) > 0 OR instr(lower(e.files_touched), lower(?)) > 0)');
-          params.push(st, st);
-        } else {
-          where.push('(instr(e.content, ?) > 0 OR instr(e.files_touched, ?) > 0)');
-          params.push(st, st);
+      if (shortViaIndex) {
+        where.push('e.id IN (SELECT rowid FROM events_short_fts WHERE events_short_fts MATCH ?)');
+        params.push(shortTokens.map(escapeFtsPhrase).join(' AND '));
+        shortIndexed = true;
+      } else {
+        for (const st of shortTerms) {
+          if (hasNonAsciiCase(st)) {
+            jsShortTerms.push(st.toLowerCase());
+          } else if (hasCaseDistinction(st)) {
+            where.push('(instr(lower(e.content), lower(?)) > 0 OR instr(lower(e.files_touched), lower(?)) > 0)');
+            params.push(st, st);
+          } else {
+            where.push('(instr(e.content, ?) > 0 OR instr(e.files_touched, ?) > 0)');
+            params.push(st, st);
+          }
         }
       }
-      const matchExpr = longTerms.map(escapeFtsPhrase).join(' AND ');
       const stmt = db.prepare(`
         SELECT e.session_uid, s.tool, s.repo, s.title, e.seq, e.role, e.created_at,
                e.content, e.files_touched, bm25(events_fts) AS rank
@@ -311,6 +376,21 @@ function toolSessionsSearch(args = {}, cfg) {
           }
         }
       }
+    } else if (shortViaIndex) {
+      shortIndexed = true;
+      const matchExpr = shortTokens.map(escapeFtsPhrase).join(' AND ');
+      const stmt = db.prepare(`
+        SELECT e.session_uid, s.tool, s.repo, s.title, e.seq, e.role, e.created_at,
+               e.content, e.files_touched
+        FROM events_short_fts
+        JOIN events e ON e.id = events_short_fts.rowid
+        JOIN sessions s ON s.session_uid = e.session_uid
+        WHERE events_short_fts MATCH ?
+        ${baseWhere.length ? 'AND ' + baseWhere.join(' AND ') : ''}
+        ORDER BY e.created_at DESC
+        LIMIT ?
+      `);
+      rows = stmt.all(matchExpr, ...baseParams, limit);
     } else {
       // Bounded streaming scan with SQL-level LIMIT (MAX_SHORT_SCAN_EVENTS + 1).
       // Ordering directly by e.created_at DESC lets SQLite walk idx_events_created without a temp B-tree
@@ -356,9 +436,12 @@ function toolSessionsSearch(args = {}, cfg) {
       }
     }
 
+    const mode = longTerms.length > 0
+      ? (shortIndexed ? 'fts5-trigram+bigram' : 'fts5-trigram')
+      : (shortIndexed ? 'fts5-bigram' : 'short-term-scan');
     const out = {
       query: args.query,
-      mode: longTerms.length > 0 ? 'fts5-trigram' : 'short-term-scan',
+      mode,
       count: rows.length,
       hits: rows.map((r) => ({
         session_uid: r.session_uid,
@@ -372,11 +455,11 @@ function toolSessionsSearch(args = {}, cfg) {
         files_touched: r.files_touched ? r.files_touched.split('\n').slice(0, 5) : [],
       })),
     };
-    if (longTerms.length === 0) {
+    if (longTerms.length === 0 && !shortIndexed) {
       out.scanned_events = scannedEvents;
       if (scanCapped) {
         out.scan_capped = true;
-        out.hint = `Short-term (<3 char) scan capped at latest ${MAX_SHORT_SCAN_EVENTS} events. Use >=3 char terms or narrow with tool/repo/since.`;
+        out.hint = `Short-term (<3 char) query fell back to a bounded scan capped at latest ${MAX_SHORT_SCAN_EVENTS} events (term contains characters outside letters/digits, or the short index is not ready). Use >=3 char terms or narrow with tool/repo/since.`;
       }
     }
     if (syncRes?.errors > 0 || syncRes?.error) out.sync_warning = syncRes;
@@ -447,29 +530,41 @@ function toolNotesSearch(args = {}, cfg) {
   const longTerms = terms.filter((t) => charLen(t) >= 3);
   const shortTerms = terms.filter((t) => charLen(t) < 3);
 
-  const where = [];
-  const params = [];
-  const jsShortTerms = [];
-  if (source) { where.push('n.source = ?'); params.push(source); }
-  if (args.repo) { where.push('n.repo LIKE ?'); params.push(`%${String(args.repo)}%`); }
-  for (const st of shortTerms) {
-    if (hasNonAsciiCase(st)) {
-      jsShortTerms.push(st.toLowerCase());
-    } else if (hasCaseDistinction(st)) {
-      where.push('(instr(lower(n.title), lower(?)) > 0 OR instr(lower(n.content), lower(?)) > 0)');
-      params.push(st, st);
-    } else {
-      where.push('(instr(n.title, ?) > 0 OR instr(n.content, ?) > 0)');
-      params.push(st, st);
-    }
-  }
+  const baseWhere = [];
+  const baseParams = [];
+  if (source) { baseWhere.push('n.source = ?'); baseParams.push(source); }
+  if (args.repo) { baseWhere.push('n.repo LIKE ?'); baseParams.push(`%${String(args.repo)}%`); }
 
   const db = openReadDb(cfg.dbPath);
   try {
     let rows = [];
-    const sqlLimit = jsShortTerms.length === 0 ? limit : MAX_SHORT_SCAN_EVENTS;
-    const stmt = longTerms.length > 0
-      ? db.prepare(`
+    const shortTokens = shortTerms.map(shortTermToken);
+    const shortViaIndex = shortTerms.length > 0
+      && shortTokens.every(Boolean)
+      && shortIndexReady(db, 'notes_short_fts');
+
+    if (longTerms.length > 0) {
+      const where = [...baseWhere];
+      const params = [...baseParams];
+      const jsShortTerms = [];
+      if (shortViaIndex) {
+        where.push('n.id IN (SELECT rowid FROM notes_short_fts WHERE notes_short_fts MATCH ?)');
+        params.push(shortTokens.map(escapeFtsPhrase).join(' AND '));
+      } else {
+        for (const st of shortTerms) {
+          if (hasNonAsciiCase(st)) {
+            jsShortTerms.push(st.toLowerCase());
+          } else if (hasCaseDistinction(st)) {
+            where.push('(instr(lower(n.title), lower(?)) > 0 OR instr(lower(n.content), lower(?)) > 0)');
+            params.push(st, st);
+          } else {
+            where.push('(instr(n.title, ?) > 0 OR instr(n.content, ?) > 0)');
+            params.push(st, st);
+          }
+        }
+      }
+      const sqlLimit = jsShortTerms.length === 0 ? limit : MAX_SHORT_SCAN_EVENTS;
+      const stmt = db.prepare(`
         SELECT n.note_uid, n.source, n.title, n.repo, n.file_path, n.updated_at, n.truncated, n.content
         FROM notes_fts
         JOIN notes n ON n.id = notes_fts.rowid
@@ -477,27 +572,65 @@ function toolNotesSearch(args = {}, cfg) {
         ${where.length ? 'AND ' + where.join(' AND ') : ''}
         ORDER BY bm25(notes_fts) ASC, n.updated_at DESC
         LIMIT ?
-      `)
-      : db.prepare(`
+      `);
+      const bindArgs = [longTerms.map(escapeFtsPhrase).join(' AND '), ...params, sqlLimit];
+      if (jsShortTerms.length === 0) {
+        rows = stmt.all(...bindArgs);
+      } else {
+        for (const r of stmt.iterate(...bindArgs)) {
+          const titleLow = (r.title || '').toLowerCase();
+          const contentLow = (r.content || '').toLowerCase();
+          if (jsShortTerms.every((st) => titleLow.includes(st) || contentLow.includes(st))) {
+            rows.push(r);
+            if (rows.length >= limit) break;
+          }
+        }
+      }
+    } else if (shortViaIndex) {
+      const stmt = db.prepare(`
+        SELECT n.note_uid, n.source, n.title, n.repo, n.file_path, n.updated_at, n.truncated, n.content
+        FROM notes_short_fts
+        JOIN notes n ON n.id = notes_short_fts.rowid
+        WHERE notes_short_fts MATCH ?
+        ${baseWhere.length ? 'AND ' + baseWhere.join(' AND ') : ''}
+        ORDER BY n.updated_at DESC
+        LIMIT ?
+      `);
+      rows = stmt.all(shortTokens.map(escapeFtsPhrase).join(' AND '), ...baseParams, limit);
+    } else {
+      const where = [...baseWhere];
+      const params = [...baseParams];
+      const jsShortTerms = [];
+      for (const st of shortTerms) {
+        if (hasNonAsciiCase(st)) {
+          jsShortTerms.push(st.toLowerCase());
+        } else if (hasCaseDistinction(st)) {
+          where.push('(instr(lower(n.title), lower(?)) > 0 OR instr(lower(n.content), lower(?)) > 0)');
+          params.push(st, st);
+        } else {
+          where.push('(instr(n.title, ?) > 0 OR instr(n.content, ?) > 0)');
+          params.push(st, st);
+        }
+      }
+      const sqlLimit = jsShortTerms.length === 0 ? limit : MAX_SHORT_SCAN_EVENTS;
+      const stmt = db.prepare(`
         SELECT n.note_uid, n.source, n.title, n.repo, n.file_path, n.updated_at, n.truncated, n.content
         FROM notes n
         ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
         ORDER BY n.updated_at DESC
         LIMIT ?
       `);
-    const bindArgs = longTerms.length > 0
-      ? [longTerms.map(escapeFtsPhrase).join(' AND '), ...params, sqlLimit]
-      : [...params, sqlLimit];
-
-    if (jsShortTerms.length === 0) {
-      rows = stmt.all(...bindArgs);
-    } else {
-      for (const r of stmt.iterate(...bindArgs)) {
-        const titleLow = (r.title || '').toLowerCase();
-        const contentLow = (r.content || '').toLowerCase();
-        if (jsShortTerms.every((st) => titleLow.includes(st) || contentLow.includes(st))) {
-          rows.push(r);
-          if (rows.length >= limit) break;
+      const bindArgs = [...params, sqlLimit];
+      if (jsShortTerms.length === 0) {
+        rows = stmt.all(...bindArgs);
+      } else {
+        for (const r of stmt.iterate(...bindArgs)) {
+          const titleLow = (r.title || '').toLowerCase();
+          const contentLow = (r.content || '').toLowerCase();
+          if (jsShortTerms.every((st) => titleLow.includes(st) || contentLow.includes(st))) {
+            rows.push(r);
+            if (rows.length >= limit) break;
+          }
         }
       }
     }
@@ -505,12 +638,14 @@ function toolNotesSearch(args = {}, cfg) {
     const out = {
       count: rows.length,
       notes: rows.map((r) => ({
+        note_uid: r.note_uid,
         source: r.source,
         title: r.title,
         repo: r.repo,
         file_path: r.file_path,
         updated_at: r.updated_at,
         content_truncated: Boolean(r.truncated),
+        match_line: terms.length ? firstMatchLine(r.content, terms) : null,
         snippet: terms.length ? buildSnippet(r.content, terms, 220) : safeSliceStart(r.content, 320),
       })),
     };
@@ -718,7 +853,7 @@ const TOOLS = [
   },
   {
     name: 'sessions_list',
-    description: 'List recent sessions across local coding agents (Claude Code, Codex, Antigravity, Qoder, DSH, WorkBuddy) with titles, repos, timestamps, turn counts, and previews.',
+    description: 'List recent sessions across local coding agents (Claude Code, Codex, Antigravity, Qoder, DSH, WorkBuddy) with titles, repos, timestamps, turn counts, and previews. Paginate with the returned next_cursor.',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',
@@ -729,6 +864,7 @@ const TOOLS = [
         until: { type: 'string', description: 'ISO timestamp or YYYY-MM-DD upper bound (inclusive of the full day).' },
         keyword: { type: 'string', description: 'Filter titles/previews/cwd by substring.' },
         limit: { type: 'integer', description: 'Max sessions to return (default 20, max 100).' },
+        cursor: { type: 'string', description: 'Opaque next_cursor from a previous sessions_list response to continue paging.' },
       },
     },
   },
@@ -766,7 +902,7 @@ const TOOLS = [
   },
   {
     name: 'notes_search',
-    description: 'Search configured Markdown/Obsidian Knowledge Bases (domain concepts, repo wikis, architecture docs, policies, personal notes) and tool memory files. Call proactively when a task involves domain concepts, project architecture/pitfalls, or prior notes.',
+    description: 'Search configured Markdown/Obsidian Knowledge Bases (domain concepts, repo wikis, architecture docs, policies, personal notes) and tool memory files. Call proactively when a task involves domain concepts, project architecture/pitfalls, or prior notes. Returns note_uid and match_line for precise note_read citations.',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',

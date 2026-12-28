@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, DEFAULT_NOTE_MAX_CHARS } from './config.mjs';
 import { openWriteDb, openReadDb, ensureDbDir, SCHEMA_VERSION } from './schema.mjs';
+import { buildShortTokens } from './short-index.mjs';
 import {
   MAX_NOTE_FILE_BYTES,
   redactSecrets,
@@ -951,10 +952,18 @@ export function syncAll({ config = null, dbPath = null, full = false, maxAgeMs =
     `);
     const deleteSession = db.prepare(`DELETE FROM sessions WHERE session_uid = ?`);
     const deleteEvents = db.prepare(`DELETE FROM events WHERE session_uid = ?`);
+    const deleteEventShortBySession = db.prepare(
+      `DELETE FROM events_short_fts WHERE rowid IN (SELECT id FROM events WHERE session_uid = ?)`
+    );
+    const deleteEventsWithShort = (sessionUid) => {
+      deleteEventShortBySession.run(sessionUid);
+      deleteEvents.run(sessionUid);
+    };
     const insertEvent = db.prepare(`
       INSERT INTO events (session_uid, seq, role, event_type, created_at, content, tool_names, files_touched)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
+    const insertEventShort = db.prepare(`INSERT INTO events_short_fts(rowid, tokens) VALUES (?, ?)`);
 
     const { sources, failedTools } = discoverSessionSources(cfg);
     const activeSourceKeys = new Set();
@@ -1016,10 +1025,12 @@ export function syncAll({ config = null, dbPath = null, full = false, maxAgeMs =
             let passInserted = 0;
             db.exec('BEGIN');
             for (const ev of delta.events) {
-              insertEvent.run(
+              const inserted = insertEvent.run(
                 prev.session_uid, ev.seq, ev.role, ev.event_type,
                 ev.created_at, ev.content, ev.tool_names, ev.files_touched
               );
+              const evTokens = buildShortTokens(ev.content, ev.files_touched);
+              if (evTokens) insertEventShort.run(inserted.lastInsertRowid, evTokens);
               passInserted += 1;
             }
             updateSessionTail.run(
@@ -1059,7 +1070,7 @@ export function syncAll({ config = null, dbPath = null, full = false, maxAgeMs =
         if (!parsed.events.length) {
           if (prev) {
             db.exec('BEGIN');
-            deleteEvents.run(prev.session_uid);
+            deleteEventsWithShort(prev.session_uid);
             deleteSession.run(prev.session_uid);
             db.exec('COMMIT');
             deletedSessions += 1;
@@ -1072,7 +1083,7 @@ export function syncAll({ config = null, dbPath = null, full = false, maxAgeMs =
         let passInserted = 0;
         db.exec('BEGIN');
         if (prev && prev.session_uid !== s.session_uid) {
-          deleteEvents.run(prev.session_uid);
+          deleteEventsWithShort(prev.session_uid);
           deleteSession.run(prev.session_uid);
         }
         upsertSession.run(
@@ -1081,12 +1092,14 @@ export function syncAll({ config = null, dbPath = null, full = false, maxAgeMs =
           s.source_path, s.source_key, s.file_mtime_ms, s.file_size,
           s.byte_offset, s.last_seq, s.head_hash, s.tail_hash
         );
-        deleteEvents.run(s.session_uid);
+        deleteEventsWithShort(s.session_uid);
         for (const ev of parsed.events) {
-          insertEvent.run(
+          const inserted = insertEvent.run(
             s.session_uid, ev.seq, ev.role, ev.event_type,
             ev.created_at, ev.content, ev.tool_names, ev.files_touched
           );
+          const evTokens = buildShortTokens(ev.content, ev.files_touched);
+          if (evTokens) insertEventShort.run(inserted.lastInsertRowid, evTokens);
           passInserted += 1;
         }
         db.exec('COMMIT');
@@ -1105,7 +1118,7 @@ export function syncAll({ config = null, dbPath = null, full = false, maxAgeMs =
       if (!activeSourceKeys.has(sKey)) {
         db.exec('BEGIN');
         try {
-          deleteEvents.run(row.session_uid);
+          deleteEventsWithShort(row.session_uid);
           deleteSession.run(row.session_uid);
           db.exec('COMMIT');
           deletedSessions += 1;
@@ -1118,7 +1131,7 @@ export function syncAll({ config = null, dbPath = null, full = false, maxAgeMs =
 
     // L1 Notes & Knowledge Bases (metadata-only diff: zero payload/length(content) reads on hot path)
     const existingNotes = new Map();
-    for (const row of db.prepare(`SELECT note_uid, source, file_mtime_ms, file_size, truncated, max_chars_applied FROM notes`).all()) {
+    for (const row of db.prepare(`SELECT id, note_uid, source, file_mtime_ms, file_size, truncated, max_chars_applied FROM notes`).all()) {
       existingNotes.set(row.note_uid, row);
     }
     const upsertNote = db.prepare(`
@@ -1130,6 +1143,9 @@ export function syncAll({ config = null, dbPath = null, full = false, maxAgeMs =
         truncated=excluded.truncated, max_chars_applied=excluded.max_chars_applied, content=excluded.content
     `);
     const deleteNote = db.prepare(`DELETE FROM notes WHERE note_uid = ?`);
+    const getNoteId = db.prepare(`SELECT id FROM notes WHERE note_uid = ?`);
+    const deleteNoteShort = db.prepare(`DELETE FROM notes_short_fts WHERE rowid = ?`);
+    const insertNoteShort = db.prepare(`INSERT INTO notes_short_fts(rowid, tokens) VALUES (?, ?)`);
 
     const { notes: noteSources, failedSources, warnings: noteWarnings } = discoverNoteSources(cfg);
     if (noteWarnings.length) warnings.push(...noteWarnings);
@@ -1149,13 +1165,27 @@ export function syncAll({ config = null, dbPath = null, full = false, maxAgeMs =
         const cleaned = redactSecrets(raw).trim();
         if (!cleaned) continue;
         const bodyNoFm = cleaned.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
-        const firstHeading = bodyNoFm.match(/^#\s+(.+)$/m)?.[1] || path.basename(n.filePath, path.extname(n.filePath));
+        const noteTitle = (bodyNoFm.match(/^#\s+(.+)$/m)?.[1] || path.basename(n.filePath, path.extname(n.filePath))).slice(0, 160);
         const repo = inferRepo(path.dirname(n.filePath), cleaned.slice(0, 600), cfg);
         const isTruncated = cleaned.length > maxChars ? 1 : 0;
-        upsertNote.run(
-          uid, n.source, firstHeading.slice(0, 160), repo, n.filePath,
-          toIsoTime(n.stat.mtimeMs), mtime, n.stat.size, isTruncated, maxChars, clipText(cleaned, maxChars)
-        );
+        const clipped = clipText(cleaned, maxChars);
+        db.exec('BEGIN');
+        try {
+          upsertNote.run(
+            uid, n.source, noteTitle, repo, n.filePath,
+            toIsoTime(n.stat.mtimeMs), mtime, n.stat.size, isTruncated, maxChars, clipped
+          );
+          const noteId = getNoteId.get(uid)?.id;
+          if (noteId !== undefined) {
+            deleteNoteShort.run(noteId);
+            const noteTokens = buildShortTokens(noteTitle, clipped);
+            if (noteTokens) insertNoteShort.run(noteId, noteTokens);
+          }
+          db.exec('COMMIT');
+        } catch (err) {
+          try { db.exec('ROLLBACK'); } catch {}
+          throw err;
+        }
         updatedNotes += 1;
       } catch {
         errors += 1;
@@ -1166,6 +1196,7 @@ export function syncAll({ config = null, dbPath = null, full = false, maxAgeMs =
     for (const [uid, row] of existingNotes.entries()) {
       if (failedSources.has(row.source)) continue;
       if (!activeNoteUids.has(uid)) {
+        deleteNoteShort.run(row.id);
         deleteNote.run(uid);
         deletedNotes += 1;
       }
