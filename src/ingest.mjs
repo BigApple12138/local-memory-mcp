@@ -1,4 +1,4 @@
-// Incremental 6-agent + configurable Markdown/Obsidian KB ingestor.
+// Incremental 7-agent + configurable Markdown/Obsidian KB ingestor.
 // Supports byte-offset tail-append for active JSONL logs (Claude Code, Codex, Antigravity, Qoder, WorkBuddy)
 // and multi-frame zstd decoding for DSH.
 import fs from 'node:fs';
@@ -53,6 +53,19 @@ function safeLstat(p) {
   } catch {
     return null;
   }
+}
+
+function sqliteCombinedStat(dbFilePath) {
+  const main = safeLstat(dbFilePath);
+  if (!main || !main.isFile() || main.size <= 0) return null;
+  const wal = safeLstat(`${dbFilePath}-wal`);
+  if (wal && wal.isFile()) {
+    return {
+      mtimeMs: Math.max(main.mtimeMs, wal.mtimeMs),
+      size: main.size + wal.size,
+    };
+  }
+  return { mtimeMs: main.mtimeMs, size: main.size };
 }
 
 function pathHash8(p) {
@@ -984,17 +997,19 @@ function discoverSessionSources(cfg) {
     if (cursorRoot && fs.existsSync(cursorRoot)) {
       const globalDbPath = cfg.toolPaths.cursor?.globalStorageDb
         || path.resolve(cursorRoot, '..', 'globalStorage', 'state.vscdb');
-      const globalSt = safeLstat(globalDbPath);
-      const globalMtimeMs = (globalSt && globalSt.isFile()) ? globalSt.mtimeMs : 0;
+      const globalCombined = sqliteCombinedStat(globalDbPath);
+      const globalMtimeMs = globalCombined?.mtimeMs || 0;
+      const globalSize = globalCombined?.size || 0;
       try {
         for (const d of fs.readdirSync(cursorRoot, { withFileTypes: true })) {
           if (!d.isDirectory()) continue;
           const dbFile = path.join(cursorRoot, d.name, 'state.vscdb');
-          const st = safeLstat(dbFile);
-          if (st && st.isFile() && st.size > 0) {
-            const effStat = globalMtimeMs > st.mtimeMs
-              ? { mtimeMs: globalMtimeMs, size: st.size }
-              : st;
+          const wsCombined = sqliteCombinedStat(dbFile);
+          if (wsCombined) {
+            const effStat = {
+              mtimeMs: Math.max(wsCombined.mtimeMs, globalMtimeMs),
+              size: wsCombined.size + globalSize,
+            };
             sources.push({
               tool: 'cursor',
               rawId: d.name,

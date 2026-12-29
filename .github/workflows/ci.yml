@@ -33,13 +33,17 @@ jobs:
       - name: Verify Node.js version
         run: node -v
 
-      - name: Run isolated 6-agent & security test suite
+      - name: Run isolated 7-agent & security test suite
         run: npm test
 
-      - name: Verify CLI entrypoint
+      - name: Verify CLI entrypoint and package contents
+        shell: bash
         run: |
           node --no-warnings bin/cli.mjs --version
           node --no-warnings bin/cli.mjs --help
+          node --no-warnings bin/cli.mjs doctor
+          node -e "const pkg=JSON.parse(require('fs').readFileSync('package.json','utf8')); const srv=JSON.parse(require('fs').readFileSync('server.json','utf8')); if(pkg.version!==srv.version||pkg.version!==srv.packages[0].version) process.exit(1);"
+          npm pack --dry-run --json | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); const files=(d[0]?.files||[]).map(f=>f.path); const bad=files.filter(f=>/(^|[\\/])(config\.json|\.env)|\.(?:db(?:$|[.-])|sqlite3?|vscdb|sync\.lock)/.test(f)); if(bad.length){console.error('Forbidden files in pack:',bad); process.exit(1);}"
 
   ci:
     name: ci

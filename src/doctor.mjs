@@ -20,13 +20,15 @@ function compareVer(a, b) {
 }
 
 function checkReadableDir(p) {
+  let isDir = false;
   try {
     const st = fs.statSync(p);
-    if (!st.isDirectory()) return { path: p, exists: true, isDir: false, readable: false };
+    isDir = st.isDirectory();
+    if (!isDir) return { path: p, exists: true, isDir: false, readable: false };
     fs.accessSync(p, fs.constants.R_OK);
     return { path: p, exists: true, isDir: true, readable: true };
   } catch (err) {
-    return { path: p, exists: fs.existsSync(p), isDir: false, readable: false, error: err.code || err.message };
+    return { path: p, exists: fs.existsSync(p), isDir, readable: false, error: err.code || err.message };
   }
 }
 
@@ -121,7 +123,7 @@ export function runDoctor(cfg, { nodeVersion = process.version, platform = proce
     const dirs = [...new Set([...(tp.sessionsDirs || []), ...(tp.sessionsDir ? [tp.sessionsDir] : [])].filter(Boolean))];
     const results = dirs.map((p) => checkReadableDir(p));
     const good = results.filter((r) => r.exists && r.readable).length;
-    const status = dirs.length > 0 && good === dirs.length ? 'ok' : 'warn';
+    const status = dirs.length > 0 && good >= 1 ? 'ok' : 'warn';
     tools.push({ tool, status, dirs: results });
   }
   const badTools = tools.filter((t) => t.status !== 'ok');

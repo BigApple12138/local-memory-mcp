@@ -16,7 +16,7 @@
   <a href="https://m8ven.ai/mcp/bigapple12138/local-memory-mcp?s=readme"><img src="https://m8ven.ai/badge/mcp/bigapple12138/local-memory-mcp" alt="M8ven Trust Index" /></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%3E%3D22.15-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js >= 22.15" /></a>
   <img src="https://img.shields.io/badge/Dependencies-0-10b981?style=flat-square" alt="零依赖" />
-  <img src="https://img.shields.io/badge/Agents-6%20Built--in%20%2B%20Markdown%20KB-6366f1?style=flat-square" alt="6大工具+Markdown知识库" />
+  <img src="https://img.shields.io/badge/Agents-7%20Built--in%20%2B%20Markdown%20KB-6366f1?style=flat-square" alt="7大工具+Markdown知识库" />
   <img src="https://img.shields.io/badge/Search-CJK%20%2B%20Latin%20FTS5-0ea5e9?style=flat-square" alt="中英文FTS5" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square" alt="MIT 协议" /></a>
 </p>
@@ -243,6 +243,25 @@ args = ["-y", "bitter-memory-mcp"]
 </details>
 
 <details>
+<summary><strong>Cursor（<code>~/.cursor/mcp.json</code>）</strong></summary>
+
+```json
+{
+  "mcpServers": {
+    "local-memory": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "bitter-memory-mcp"
+      ]
+    }
+  }
+}
+```
+
+</details>
+
+<details>
 <summary><strong>DSH（<code>~/.dsh/profiles/desktop/cordis.patch.yml</code>）</strong></summary>
 
 ```yaml
@@ -261,7 +280,7 @@ args = ["-y", "bitter-memory-mcp"]
 </details>
 
 > [!TIP]
-> **让四个工具遇到问题时“自动先查”（推荐 L0 路由提示）**
+> **让各编程工具遇到问题时“自动先查”（推荐 L0 路由提示）**
 >
 > 把下面 3 行写进你的全局 `GEMINI.md` / `CLAUDE.md` / `AGENTS.md` / `USER.md`：
 > ```markdown
@@ -274,7 +293,7 @@ args = ["-y", "bitter-memory-mcp"]
 
 ## MCP 工具清单
 
-全部 **7 个工具均为严格只读**：
+全部 **7 个工具对源会话日志与 Markdown 文件严格只读**。MCP 的 `annotations.readOnlyHint` 设为 `false`，仅因为查询会按 TTL 懒更新本地 SQLite 索引缓存（绝不修改任何源日志文件或笔记）：
 
 | 工具名 | 职责说明 | 典型跳数 |
 | :--- | :--- | :---: |
@@ -339,6 +358,7 @@ args = ["-y", "bitter-memory-mcp"]
 - `LOCAL_MEMORY_CONFIG`：指定 `config.json` 路径
 - `LOCAL_MEMORY_DB_PATH`：覆盖 SQLite 数据库路径
 - `LOCAL_MEMORY_SYNC_TTL_MS`：自动增量刷新 TTL（默认 `20000` 毫秒）
+- `CODEX_HOME`：Codex 主目录（含 `sessions/` 与 `AGENTS.md`，可选）
 - `LOCAL_MEMORY_DEBUG=1`：向 `stderr` 输出同步诊断告警
 - `LOCAL_MEMORY_STRICT_REPO=1`：可选开启多项目硬隔离模式（默认关闭；强制要求 `repo` 或 `LOCAL_MEMORY_DEFAULT_REPO`，拦截跨项目读取除非显式传 `cross_repo: true`，且默认禁用 `sessions_query`）
 - `LOCAL_MEMORY_DEFAULT_REPO`：严格模式下把当前 MCP 实例钉死在指定项目（自动按 `repoAliases` 归一化；也可在 `config.json` 中配置 `defaultRepo`）。配置后除非显式传 `cross_repo: true`，否则拒绝用 `repo` 参数切到其他项目

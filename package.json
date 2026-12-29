@@ -2,7 +2,7 @@
   "name": "bitter-memory-mcp",
   "mcpName": "io.github.BigApple12138/local-memory-mcp",
   "version": "0.6.0",
-  "description": "Zero-dependency local SQLite + FTS5 (trigram) unified memory & optional Markdown/Obsidian knowledge-base MCP server across coding agents (Claude Code, Codex, Antigravity, Qoder, DSH, WorkBuddy), inspired by The Bitter Lesson for Agent Memory.",
+  "description": "Zero-dependency local SQLite + FTS5 (trigram) unified memory & optional Markdown/Obsidian knowledge-base MCP server across coding agents (Claude Code, Codex, Antigravity, Qoder, DSH, WorkBuddy, Cursor), inspired by The Bitter Lesson for Agent Memory.",
   "type": "module",
   "license": "MIT",
   "author": "BigApple12138",
@@ -27,6 +27,7 @@
     "codex",
     "antigravity",
     "qoder",
+    "cursor",
     "local-first",
     "zero-dependency",
     "bitter-lesson"
@@ -56,6 +57,7 @@
     "sync": "node --no-warnings ./bin/cli.mjs sync",
     "sync:full": "node --no-warnings ./bin/cli.mjs sync --full",
     "status": "node --no-warnings ./bin/cli.mjs status",
+    "doctor": "node --no-warnings ./bin/cli.mjs doctor",
     "init-config": "node --no-warnings ./bin/cli.mjs init-config",
     "test": "node --no-warnings ./test/selftest.mjs"
   },
