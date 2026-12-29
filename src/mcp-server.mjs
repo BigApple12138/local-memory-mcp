@@ -745,6 +745,7 @@ function toolNotesSearch(args = {}, cfg) {
 
 function toolNoteRead(args = {}, cfg) {
   const scope = resolveRepoScope(args, cfg, 'note_read');
+  const includeGlobal = parseBoolArg(args.include_global, true);
   ensureSynced(cfg, false);
   const filePath = String(args.file_path || '').trim();
   if (!filePath) throw new Error('file_path is required');
@@ -767,7 +768,13 @@ function toolNoteRead(args = {}, cfg) {
   }
   if (scope.strict && !scope.crossRepo) {
     const noteRepo = String(meta.repo || '').trim().toLowerCase();
-    if (!isGlobalNoteRepo(noteRepo) && noteRepo !== scope.repo.toLowerCase()) {
+    if (isGlobalNoteRepo(noteRepo)) {
+      if (!includeGlobal) {
+        throw new Error(
+          `Access denied in strict repo mode: note "${meta.file_path}" is global/unscoped and include_global=false. Pass include_global=true or cross_repo=true to override.`
+        );
+      }
+    } else if (noteRepo !== scope.repo.toLowerCase()) {
       throw new Error(
         `Access denied in strict repo mode: note "${meta.file_path}" belongs to repo "${meta.repo}", active repo is "${scope.repo}". Pass cross_repo=true to override.`
       );
@@ -972,7 +979,7 @@ const TOOLS = [
   },
   {
     name: 'sessions_search',
-    description: 'Full-text search across immutable raw session event logs of all enabled local coding agents (CJK & Latin supported via SQLite FTS5 trigram + short-term fallback). Returns high-scent snippets with session_uid and seq pointers for follow-up via sessions_read.',
+    description: 'Full-text search across immutable raw session event logs of all enabled local coding agents (CJK & Latin supported via SQLite FTS5 trigram + 1-2 char bigram index, bounded scan fallback for symbols). Returns high-signal snippets with session_uid and seq pointers for follow-up via sessions_read.',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',
@@ -1031,6 +1038,7 @@ const TOOLS = [
       properties: {
         file_path: { type: 'string', description: 'Exact file_path returned by notes_search.' },
         repo: { type: 'string', description: 'Active repository name when strict repo mode is enabled without LOCAL_MEMORY_DEFAULT_REPO.' },
+        include_global: { type: 'boolean', description: 'In strict repo mode, allow reading unscoped/global knowledge-base notes (default true).' },
         cross_repo: { type: 'boolean', description: 'Explicitly allow reading a note belonging to another repository when strict repo mode is enabled.' },
         start_line: { type: 'integer', description: '1-based start line (default 1).' },
         end_line: { type: 'integer', description: '1-based end line inclusive (default start_line + 199, max window 500).' },
@@ -1086,7 +1094,7 @@ export function startMcpServer(explicitConfigPath = '') {
     try {
       if (method === 'initialize') {
         const clientVer = typeof params?.protocolVersion === 'string' ? params.protocolVersion : '';
-        const negotiated = SUPPORTED_PROTOCOLS.includes(clientVer) ? clientVer : SUPPORTED_PROTOCOLS[1];
+        const negotiated = SUPPORTED_PROTOCOLS.includes(clientVer) ? clientVer : SUPPORTED_PROTOCOLS[0];
         send({
           jsonrpc: '2.0',
           id,
@@ -1141,6 +1149,16 @@ export function startMcpServer(explicitConfigPath = '') {
   }
 
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+  const shutdown = () => {
+    try { rl.close(); } catch {}
+    process.exitCode = 0;
+  };
+  process.stdout.on('error', (err) => {
+    if (err?.code === 'EPIPE') process.exit(0);
+  });
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
+
   rl.on('line', (line) => {
     const trimmed = line.trim();
     if (!trimmed) return;

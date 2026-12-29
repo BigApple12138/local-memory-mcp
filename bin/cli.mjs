@@ -20,12 +20,18 @@ Usage:
   bitter-memory-mcp status                Print indexed session/event/note statistics
   bitter-memory-mcp doctor                Inspect runtime, config, DB and data-source paths (exit 1 on failures)
   bitter-memory-mcp init-config [path]    Create a starter config.json (default: ~/.local-memory/config.json)
-  bitter-memory-mcp --help                Show this help
+  bitter-memory-mcp --version               Print package version
+  bitter-memory-mcp --help                  Show this help
 
 Environment variables:
-  LOCAL_MEMORY_CONFIG       Explicit path to config.json
-  LOCAL_MEMORY_DB_PATH      Override SQLite database path
-  LOCAL_MEMORY_SYNC_TTL_MS  Auto-sync freshness window in ms (default: 20000)
+  LOCAL_MEMORY_CONFIG                      Explicit path to config.json
+  LOCAL_MEMORY_DB_PATH                     Override SQLite database path
+  LOCAL_MEMORY_SYNC_TTL_MS                 Auto-sync freshness window in ms (default: 20000)
+  CODEX_HOME                               Codex home directory (sessions and AGENTS.md)
+  LOCAL_MEMORY_STRICT_REPO                 Enable strict multi-repo isolation (1/true; default: false)
+  LOCAL_MEMORY_DEFAULT_REPO                Pin strict mode to one repository
+  LOCAL_MEMORY_ALLOW_QUERY_IN_STRICT_REPO  Re-enable sessions_query in strict mode (1/true)
+  LOCAL_MEMORY_DEBUG                       Emit sync diagnostics to stderr when set to 1
 `);
 }
 
@@ -55,6 +61,9 @@ if (cmd === 'serve') {
   } catch (err) {
     report = {
       ok: false,
+      platform: process.platform,
+      node: process.version,
+      db_path: '',
       summary: { ok: 0, warn: 0, fail: 1 },
       checks: [{ id: 'config', status: 'fail', message: `Failed to load config: ${err.message}` }],
     };

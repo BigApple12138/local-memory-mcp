@@ -16,6 +16,7 @@ import { loadConfig, expandHome } from '../src/config.mjs';
 import { openWriteDb } from '../src/schema.mjs';
 import { getStatus } from '../src/mcp-server.mjs';
 import { buildShortTokens, shortTermToken } from '../src/short-index.mjs';
+import { runDoctor } from '../src/doctor.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const cliPath = path.resolve(__dirname, '..', 'bin', 'cli.mjs');
@@ -68,6 +69,19 @@ assert.equal(expandHome('./data/mem.db', path.resolve('/opt/lm')), path.resolve(
 // Starter config.example.json ships with zero external KB / Obsidian dependencies
 const starterCfg = loadConfig(path.resolve(__dirname, '..', 'config.example.json'));
 assert.deepEqual(starterCfg.knowledgeBases, [], 'config.example.json should default knowledgeBases to []');
+
+// Package & MCP Registry metadata stay synchronized
+const pkgMeta = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8'));
+const srvMeta = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'server.json'), 'utf8'));
+assert.equal(pkgMeta.version, srvMeta.version, 'package.json and server.json versions must match');
+assert.equal(pkgMeta.version, srvMeta.packages[0].version, 'server.json packages[0].version must match package.json');
+assert.match(pkgMeta.description, /cursor/i, 'package.json description should mention Cursor');
+assert.ok(pkgMeta.keywords.includes('cursor'), 'package.json keywords should include cursor');
+assert.ok(pkgMeta.scripts.doctor, 'package.json scripts should include doctor');
+assert.match(srvMeta.description, /7 agents/i, 'server.json description should reflect 7 agents');
+const srvEnvNames = new Set((srvMeta.packages[0].environmentVariables || []).map((e) => e.name));
+assert.ok(srvEnvNames.has('LOCAL_MEMORY_STRICT_REPO'), 'server.json should declare LOCAL_MEMORY_STRICT_REPO');
+assert.ok(srvEnvNames.has('LOCAL_MEMORY_DEFAULT_REPO'), 'server.json should declare LOCAL_MEMORY_DEFAULT_REPO');
 
 // Multi-line secret redaction must preserve line count so note line numbers stay aligned with the file
 const pemSample = 'line1\n-----BEGIN RSA PRIVATE KEY-----\nAAAAB3NzaC1yc2EAAAADAQAB\nBBBBDQYJKoZIhvcNAQEL\n-----END RSA PRIVATE KEY-----\nline6';
@@ -391,7 +405,7 @@ try {
 
     // Protocol version negotiation
     const initBad = await rpc('initialize', { protocolVersion: '9999-99-99', capabilities: {} });
-    assert.notEqual(initBad.result.protocolVersion, '9999-99-99');
+    assert.equal(initBad.result.protocolVersion, '2025-06-18', 'Unknown protocolVersion should fall back to latest supported');
     const initOk = await rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {} });
     assert.equal(initOk.result.protocolVersion, '2025-03-26');
     const pkgVersion = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8')).version;
@@ -637,6 +651,42 @@ try {
       fs.writeFileSync(cursorWsDbPath, cursorBackup);
     }
 
+    // Regression: Cursor globalStorage WAL-only updates must trigger incremental re-sync
+    const origGlobalMtime = fs.statSync(cursorGlobalDbPath).mtime;
+    const gWal = new DatabaseSync(cursorGlobalDbPath);
+    try {
+      gWal.exec('PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;');
+      const insWal = gWal.prepare('INSERT OR REPLACE INTO cursorDiskKV (key, value) VALUES (?, ?)');
+      insWal.run('composerData:comp-lock-1', JSON.stringify({
+        _v: 3,
+        composerId: 'comp-lock-1',
+        name: '分布式锁续期排查',
+        createdAt: 1766290001000,
+        lastUpdatedAt: 1766290010000,
+        fullConversationHeadersOnly: [
+          { bubbleId: 'b-1', type: 1 },
+          { bubbleId: 'b-2', type: 2 },
+          { bubbleId: 'b-3', type: 2 },
+        ],
+      }));
+      insWal.run('bubbleId:comp-lock-1:b-3', JSON.stringify({
+        _v: 3,
+        type: 2,
+        text: 'WAL增量同步回归验证_CursorWalProbe',
+        createdAt: 1766290010000,
+      }));
+      // Ensure main DB file mtime looks unchanged while -wal exists on disk
+      fs.utimesSync(cursorGlobalDbPath, origGlobalMtime, origGlobalMtime);
+      const sCursorWal = syncAll({ config: cfg, full: false });
+      assert.equal(sCursorWal.errors, 0, 'Cursor WAL sync should succeed cleanly');
+      const walHit = parseTool(await rpc('tools/call', { name: 'sessions_search', arguments: { query: 'CursorWalProbe' } }));
+      assert.equal(walHit.data.count, 1, 'Cursor WAL-only update must be discovered and indexed');
+      assert.equal(walHit.data.hits[0].tool, 'cursor');
+    } finally {
+      try { gWal.exec('PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode = DELETE;'); } catch {}
+      try { gWal.close(); } catch {}
+    }
+
     // Zero-KB & missing-KB-path regression: works cleanly with no Obsidian / no knowledgeBases
     const noKbDb = path.join(tmpRoot, 'data', 'no-kb.db');
     const noKbCfgPath = writeFile('no-kb-config.json', JSON.stringify({
@@ -699,6 +749,59 @@ try {
     assert.equal(doc.checks.find((c) => c.id === 'short-index').status, 'ok');
     assert.equal(doc.checks.find((c) => c.id === 'tools').status, 'ok');
     assert.equal(doc.checks.find((c) => c.id === 'db').detail.events > 0, true);
+
+    // Doctor treats multi-candidate sessionsDirs (e.g. qoder-cn / qoder) as ok when at least one is readable
+    const multiCandidateDoc = runDoctor({
+      ...cfg,
+      enabledTools: ['qoder'],
+      toolPaths: {
+        qoder: {
+          sessionsDirs: [path.join(tmpRoot, 'qoder'), path.join(tmpRoot, 'nonexistent-qoder')],
+          noteDirs: [],
+          noteFiles: [],
+        },
+      },
+    });
+    assert.equal(multiCandidateDoc.checks.find((c) => c.id === 'tools').status, 'ok');
+    const badExistingPath = writeFile('not-a-dir.txt', 'placeholder');
+    const badExistingDoc = runDoctor({
+      ...cfg,
+      enabledTools: ['qoder'],
+      toolPaths: {
+        qoder: {
+          sessionsDirs: [path.join(tmpRoot, 'qoder'), badExistingPath],
+          noteDirs: [],
+          noteFiles: [],
+        },
+      },
+    });
+    assert.equal(badExistingDoc.checks.find((c) => c.id === 'tools').status, 'warn', 'Existing unreadable/non-dir sessionsDir must still warn');
+    if (process.platform !== 'win32') {
+      const enotdirDoc = runDoctor({
+        ...cfg,
+        enabledTools: ['qoder'],
+        toolPaths: {
+          qoder: {
+            sessionsDirs: [path.join(tmpRoot, 'qoder'), path.join(badExistingPath, 'sub')],
+            noteDirs: [],
+            noteFiles: [],
+          },
+        },
+      });
+      assert.equal(enotdirDoc.checks.find((c) => c.id === 'tools').status, 'warn', 'Non-ENOENT stat failure (e.g. ENOTDIR/EACCES) must still warn');
+    }
+    const allMissingDoc = runDoctor({
+      ...cfg,
+      enabledTools: ['qoder'],
+      toolPaths: {
+        qoder: {
+          sessionsDirs: [path.join(tmpRoot, 'missing-qoder-1'), path.join(tmpRoot, 'missing-qoder-2')],
+          noteDirs: [],
+          noteFiles: [],
+        },
+      },
+    });
+    assert.equal(allMissingDoc.checks.find((c) => c.id === 'tools').status, 'warn');
 
     // Schema v5 backfill: reopening a DB whose short index marker is missing rebuilds the index atomically
     const migPath = path.join(tmpRoot, 'data', 'migrate-v5.db');
@@ -812,6 +915,9 @@ try {
 
       const nrOkGlobal = parseTool(await srpc('tools/call', { name: 'note_read', arguments: { file_path: kbDistilled } }));
       assert.equal(nrOkGlobal.isError, false, 'Global note must remain readable in strict mode');
+      const nrNoGlobal = parseTool(await srpc('tools/call', { name: 'note_read', arguments: { file_path: kbDistilled, include_global: false } }));
+      assert.equal(nrNoGlobal.isError, true, 'note_read with include_global=false must reject global notes in strict mode');
+      assert.match(nrNoGlobal.raw, /include_global=false/i);
       const nrOkOwn = parseTool(await srpc('tools/call', { name: 'note_read', arguments: { file_path: kbPayWiki } }));
       assert.equal(nrOkOwn.isError, false);
       const nrDenied = parseTool(await srpc('tools/call', { name: 'note_read', arguments: { file_path: kbWebWiki } }));

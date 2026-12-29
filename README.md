@@ -16,7 +16,7 @@
   <a href="https://m8ven.ai/mcp/bigapple12138/local-memory-mcp?s=readme"><img src="https://m8ven.ai/badge/mcp/bigapple12138/local-memory-mcp" alt="M8ven Trust Index" /></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%3E%3D22.15-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js >= 22.15" /></a>
   <img src="https://img.shields.io/badge/Dependencies-0-10b981?style=flat-square" alt="Zero Dependencies" />
-  <img src="https://img.shields.io/badge/Agents-6%20Built--in%20%2B%20Markdown%20KB-6366f1?style=flat-square" alt="6 Agents + Markdown KB" />
+  <img src="https://img.shields.io/badge/Agents-7%20Built--in%20%2B%20Markdown%20KB-6366f1?style=flat-square" alt="7 Agents + Markdown KB" />
   <img src="https://img.shields.io/badge/Search-CJK%20%2B%20Latin%20FTS5-0ea5e9?style=flat-square" alt="CJK + Latin FTS5" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square" alt="MIT License" /></a>
 </p>
@@ -243,6 +243,25 @@ args = ["-y", "bitter-memory-mcp"]
 </details>
 
 <details>
+<summary><strong>Cursor (<code>~/.cursor/mcp.json</code>)</strong></summary>
+
+```json
+{
+  "mcpServers": {
+    "local-memory": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "bitter-memory-mcp"
+      ]
+    }
+  }
+}
+```
+
+</details>
+
+<details>
 <summary><strong>DSH (<code>~/.dsh/profiles/desktop/cordis.patch.yml</code>)</strong></summary>
 
 ```yaml
@@ -274,7 +293,7 @@ args = ["-y", "bitter-memory-mcp"]
 
 ## MCP Tools
 
-All **7 tools are strictly read-only**:
+All **7 tools are strictly read-only against your source logs and Markdown files**. MCP `annotations.readOnlyHint` is set to `false` because queries lazily refresh the local SQLite cache index (never modifying any agent transcript or KB note):
 
 | Tool | Description | Typical Hop |
 | :--- | :--- | :---: |
@@ -339,6 +358,7 @@ Optional: to attach a plain Markdown directory (`~/notes` or project `docs/`), o
 - `LOCAL_MEMORY_CONFIG` — Explicit path to `config.json`
 - `LOCAL_MEMORY_DB_PATH` — Override SQLite database path
 - `LOCAL_MEMORY_SYNC_TTL_MS` — Auto-sync freshness TTL in ms (default `20000`)
+- `CODEX_HOME` — Codex home directory containing `sessions/` and `AGENTS.md` (optional)
 - `LOCAL_MEMORY_DEBUG=1` — Emit sync diagnostics to `stderr`
 - `LOCAL_MEMORY_STRICT_REPO=1` — Opt-in strict multi-repo isolation (default `false`; requires `repo` or `LOCAL_MEMORY_DEFAULT_REPO`, blocks cross-repo reads unless `cross_repo: true`, and disables `sessions_query` by default)
 - `LOCAL_MEMORY_DEFAULT_REPO` — Pin this server instance to one repository in strict mode (normalized via `repoAliases`; also configurable as `defaultRepo` in `config.json`). When set, explicit `repo` overrides are rejected unless `cross_repo: true` is passed.
