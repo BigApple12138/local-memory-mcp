@@ -1,0 +1,25 @@
+name: New coding-agent adapter
+description: Request or propose read-only ingestion support for another AI coding agent.
+title: "feat(adapter): "
+labels: ["enhancement"]
+body:
+  - type: input
+    id: agent
+    attributes:
+      label: Coding agent / editor name
+    validations:
+      required: true
+  - type: textarea
+    id: paths
+    attributes:
+      label: Default local log path(s) per OS
+      description: Windows, macOS, and Linux default storage paths.
+    validations:
+      required: true
+  - type: textarea
+    id: format
+    attributes:
+      label: Log storage format & sanitized sample
+      description: JSONL, SQLite, zstd, etc., plus a tiny redacted synthetic example.
+    validations:
+      required: true
