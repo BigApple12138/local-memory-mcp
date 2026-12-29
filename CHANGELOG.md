@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-29
+
 ### Changed
 - Modularized agent log parsers out of `src/ingest.mjs` into `src/adapters/*.mjs` (zero public API changes).
 - Cursor prefix-scan fallback (`bubbleId:<composerId>:*`) now reads up to 2,000 bubbles and sorts chronologically by timestamp.
@@ -16,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `CHANGELOG.md`, `SECURITY.md`, GitHub Issue templates, and Pull Request template.
 
-### Fixed (merged in PR #15)
+### Fixed
 - Added SQLite WAL-aware change detection (`sqliteCombinedStat`) for Cursor `state.vscdb` + `-wal` files.
 - Fixed `doctor` reporting false warnings on multi-candidate `sessionsDirs` (e.g. Qoder CN/intl) while still warning on existing unreadable paths and non-`ENOENT` errors.
 - Added `include_global` symmetry to `note_read` in strict repo mode, updated unknown MCP `protocolVersion` fallback to `2025-06-18`, and added `EPIPE` / `SIGINT` / `SIGTERM` shutdown guards.

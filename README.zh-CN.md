@@ -404,6 +404,7 @@ npx -y bitter-memory-mcp --help           # 查看帮助
 - [x] `doctor` CLI 体检命令（`v0.5.0`）
 - [x] 可选严格仓库隔离模式：`defaultRepo` 钉死 + `cross_repo` 显式放行（`v0.6.0`）
 - [x] Cursor（VS Code 存储）适配器，真实 `cursorDiskKV`/`bubbleId` 解析（`v0.6.0`）
+- [x] 适配器模块化（`src/adapters/*`）、原生 `node:test` 测试、Cursor WAL 同步与时间排序、Node 22/24 CI 与开源治理文档（`v0.7.0`）
 
 <details>
 <summary><strong>在 MCP 目录查看与试用（Glama / M8ven / mcpservers.org）</strong></summary>

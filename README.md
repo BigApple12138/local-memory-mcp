@@ -404,6 +404,7 @@ npx -y bitter-memory-mcp --help           # Print CLI usage
 - [x] `doctor` CLI health check (`v0.5.0`)
 - [x] Opt-in strict repo isolation mode with `defaultRepo` pinning and `cross_repo` escape hatch (`v0.6.0`)
 - [x] Cursor (VS Code storage) adapter with real `cursorDiskKV`/`bubbleId` parsing (`v0.6.0`)
+- [x] Modular `src/adapters/*` layout, native `node:test` suite, Cursor WAL sync & chronological sorting, Node 22/24 CI & governance docs (`v0.7.0`)
 
 <details>
 <summary><strong>Explore on MCP Directories (Glama / M8ven / mcpservers.org)</strong></summary>
