@@ -59,7 +59,7 @@
     "status": "node --no-warnings ./bin/cli.mjs status",
     "doctor": "node --no-warnings ./bin/cli.mjs doctor",
     "init-config": "node --no-warnings ./bin/cli.mjs init-config",
-    "test": "node --no-warnings ./test/selftest.mjs"
+    "test": "node --no-warnings --test test/unit.test.mjs test/adapters.test.mjs test/mcp-security.test.mjs"
   },
   "files": [
     "bin/",
@@ -72,6 +72,8 @@
     "config.example.json",
     "README.md",
     "README.zh-CN.md",
+    "CHANGELOG.md",
+    "SECURITY.md",
     "LICENSE"
   ]
 }

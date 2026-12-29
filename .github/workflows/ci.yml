@@ -15,20 +15,21 @@ concurrency:
 
 jobs:
   test:
-    name: test (${{ matrix.os }})
+    name: test (${{ matrix.os }}, Node ${{ matrix.node-version }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        node-version: ['22', '24']
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: ${{ matrix.node-version }}
 
       - name: Verify Node.js version
         run: node -v
@@ -43,7 +44,7 @@ jobs:
           node --no-warnings bin/cli.mjs --help
           node --no-warnings bin/cli.mjs doctor
           node -e "const pkg=JSON.parse(require('fs').readFileSync('package.json','utf8')); const srv=JSON.parse(require('fs').readFileSync('server.json','utf8')); if(pkg.version!==srv.version||pkg.version!==srv.packages[0].version) process.exit(1);"
-          npm pack --dry-run --json | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); const files=(d[0]?.files||[]).map(f=>f.path); const bad=files.filter(f=>/(^|[\\/])(config\.json|\.env)|\.(?:db(?:$|[.-])|sqlite3?|vscdb|sync\.lock)/.test(f)); if(bad.length){console.error('Forbidden files in pack:',bad); process.exit(1);}"
+          npm pack --dry-run --json | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); const files=(d[0]?.files||[]).map(f=>f.path); const bad=files.filter(f=>/(^|[\\/])(config\.json|\.env)|\.(?:db(?:$|[.-])|sqlite3?|vscdb|sync\.lock|pem|key)/.test(f)); if(bad.length){console.error('Forbidden files in pack:',bad); process.exit(1);}"
 
   ci:
     name: ci
@@ -57,4 +58,4 @@ jobs:
             echo "Matrix job failed: ${{ needs.test.result }}"
             exit 1
           fi
-          echo "All OS matrix checks passed."
+          echo "All OS × Node matrix checks passed."
