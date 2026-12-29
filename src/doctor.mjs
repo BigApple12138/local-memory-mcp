@@ -28,7 +28,9 @@ function checkReadableDir(p) {
     fs.accessSync(p, fs.constants.R_OK);
     return { path: p, exists: true, isDir: true, readable: true };
   } catch (err) {
-    return { path: p, exists: fs.existsSync(p), isDir, readable: false, error: err.code || err.message };
+    const code = err.code || err.message;
+    const missing = err.code === 'ENOENT';
+    return { path: p, exists: !missing, isDir, readable: false, error: code };
   }
 }
 
@@ -123,7 +125,7 @@ export function runDoctor(cfg, { nodeVersion = process.version, platform = proce
     const dirs = [...new Set([...(tp.sessionsDirs || []), ...(tp.sessionsDir ? [tp.sessionsDir] : [])].filter(Boolean))];
     const results = dirs.map((p) => checkReadableDir(p));
     const good = results.filter((r) => r.exists && r.readable).length;
-    const badExisting = results.filter((r) => r.exists && !r.readable).length;
+    const badExisting = results.filter((r) => !r.readable && (r.exists || (r.error && r.error !== 'ENOENT'))).length;
     const status = dirs.length > 0 && good >= 1 && badExisting === 0 ? 'ok' : 'warn';
     tools.push({ tool, status, dirs: results });
   }

@@ -776,6 +776,20 @@ try {
       },
     });
     assert.equal(badExistingDoc.checks.find((c) => c.id === 'tools').status, 'warn', 'Existing unreadable/non-dir sessionsDir must still warn');
+    if (process.platform !== 'win32') {
+      const enotdirDoc = runDoctor({
+        ...cfg,
+        enabledTools: ['qoder'],
+        toolPaths: {
+          qoder: {
+            sessionsDirs: [path.join(tmpRoot, 'qoder'), path.join(badExistingPath, 'sub')],
+            noteDirs: [],
+            noteFiles: [],
+          },
+        },
+      });
+      assert.equal(enotdirDoc.checks.find((c) => c.id === 'tools').status, 'warn', 'Non-ENOENT stat failure (e.g. ENOTDIR/EACCES) must still warn');
+    }
     const allMissingDoc = runDoctor({
       ...cfg,
       enabledTools: ['qoder'],
