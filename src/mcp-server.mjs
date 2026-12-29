@@ -979,7 +979,7 @@ const TOOLS = [
   },
   {
     name: 'sessions_search',
-    description: 'Full-text search across immutable raw session event logs of all enabled local coding agents (CJK & Latin supported via SQLite FTS5 trigram + 1-2 char bigram index, bounded scan fallback for symbols). Returns high-scent snippets with session_uid and seq pointers for follow-up via sessions_read.',
+    description: 'Full-text search across immutable raw session event logs of all enabled local coding agents (CJK & Latin supported via SQLite FTS5 trigram + 1-2 char bigram index, bounded scan fallback for symbols). Returns high-signal snippets with session_uid and seq pointers for follow-up via sessions_read.',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',

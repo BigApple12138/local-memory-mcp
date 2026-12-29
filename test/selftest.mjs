@@ -763,6 +763,19 @@ try {
       },
     });
     assert.equal(multiCandidateDoc.checks.find((c) => c.id === 'tools').status, 'ok');
+    const badExistingPath = writeFile('not-a-dir.txt', 'placeholder');
+    const badExistingDoc = runDoctor({
+      ...cfg,
+      enabledTools: ['qoder'],
+      toolPaths: {
+        qoder: {
+          sessionsDirs: [path.join(tmpRoot, 'qoder'), badExistingPath],
+          noteDirs: [],
+          noteFiles: [],
+        },
+      },
+    });
+    assert.equal(badExistingDoc.checks.find((c) => c.id === 'tools').status, 'warn', 'Existing unreadable/non-dir sessionsDir must still warn');
     const allMissingDoc = runDoctor({
       ...cfg,
       enabledTools: ['qoder'],
