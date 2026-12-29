@@ -9,6 +9,14 @@ import { safeLstat, sqliteCombinedStat, finalizeSession } from './common.mjs';
 
 const CURSOR_PREFIX_SCAN_LIMIT = 2000;
 
+function pickIsoTime(...candidates) {
+  for (const val of candidates) {
+    const iso = toIsoTime(val);
+    if (iso) return iso;
+  }
+  return '';
+}
+
 export function decodeFileUriToPath(uri) {
   if (!uri || typeof uri !== 'string') return '';
   const trimmed = uri.trim();
@@ -102,7 +110,7 @@ export function parseCursorWorkspaceDb(filePath, stat, cfg) {
     if (row.key === 'aiService.prompts' && Array.isArray(data)) {
       for (const item of data) {
         const rawText = typeof item === 'string' ? item : (item?.text || '');
-        const ts = toIsoTime(item?.timestamp || item?.createdAt) || fallbackIso;
+        const ts = pickIsoTime(item?.timestamp, item?.createdAt) || fallbackIso;
         pushBubbleEvent(rawText, 'user', ts, 'aiService.prompts');
       }
     } else if (row.key === 'composer.composerData' && data && typeof data === 'object') {
@@ -140,7 +148,7 @@ export function parseCursorWorkspaceDb(filePath, stat, cfg) {
       for (const comp of composersMeta) {
         const compName = redactSecrets(String(comp.name || '')).trim();
         if (compName && !title) title = compName.replace(/\s+/g, ' ').slice(0, 120);
-        const compTs = toIsoTime(comp.lastUpdatedAt || comp.createdAt) || fallbackIso;
+        const compTs = pickIsoTime(comp.lastUpdatedAt, comp.createdAt) || fallbackIso;
         const composerId = String(comp.composerId || comp.id || '').trim();
 
         let loadedFromGlobal = false;
@@ -152,11 +160,11 @@ export function parseCursorWorkspaceDb(filePath, stat, cfg) {
             if (cdObj && typeof cdObj === 'object') {
               const cdName = redactSecrets(String(cdObj.name || '')).trim();
               if (cdName && !title) title = cdName.replace(/\s+/g, ' ').slice(0, 120);
-              const cdTs = toIsoTime(cdObj.lastUpdatedAt || cdObj.createdAt) || compTs;
+              const cdTs = pickIsoTime(cdObj.lastUpdatedAt, cdObj.createdAt) || compTs;
 
               const headers = Array.isArray(cdObj.fullConversationHeadersOnly) ? cdObj.fullConversationHeadersOnly : [];
               if (headers.length > 0) {
-                loadedFromGlobal = true;
+                const seqBefore = seq;
                 for (const h of headers) {
                   const bid = String(h?.bubbleId || '').trim();
                   if (!bid) continue;
@@ -167,17 +175,19 @@ export function parseCursorWorkspaceDb(filePath, stat, cfg) {
                   if (!bObj || typeof bObj !== 'object') continue;
                   const bType = bObj.type !== undefined ? bObj.type : h.type;
                   const role = bType === 1 ? 'user' : 'assistant';
-                  const ts = toIsoTime(bObj.createdAt || bObj.timestamp) || cdTs;
+                  const ts = pickIsoTime(bObj.createdAt, bObj.timestamp) || cdTs;
                   pushBubbleEvent(bObj.text || '', role, ts, 'composer.bubble');
                 }
+                if (seq > seqBefore) loadedFromGlobal = true;
               } else if (Array.isArray(cdObj.conversation) && cdObj.conversation.length > 0) {
-                loadedFromGlobal = true;
+                const seqBefore = seq;
                 for (const bubble of cdObj.conversation) {
                   if (!bubble || typeof bubble !== 'object') continue;
                   const role = bubble.type === 1 ? 'user' : 'assistant';
-                  const ts = toIsoTime(bubble.createdAt || bubble.timestamp) || cdTs;
+                  const ts = pickIsoTime(bubble.createdAt, bubble.timestamp) || cdTs;
                   pushBubbleEvent(bubble.text || '', role, ts, 'composer.conversation');
                 }
+                if (seq > seqBefore) loadedFromGlobal = true;
               }
             }
           }
@@ -199,7 +209,7 @@ export function parseCursorWorkspaceDb(filePath, stat, cfg) {
                 let bObj = null;
                 try { bObj = JSON.parse(String(bRow.value)); } catch { continue; }
                 if (!bObj || typeof bObj !== 'object') continue;
-                const isoTs = toIsoTime(bObj.createdAt) || toIsoTime(bObj.timestamp);
+                const isoTs = pickIsoTime(bObj.createdAt, bObj.timestamp);
                 parsedBubbles.push({
                   idx,
                   hasTs: Boolean(isoTs),
@@ -228,7 +238,7 @@ export function parseCursorWorkspaceDb(filePath, stat, cfg) {
           for (const bubble of comp.conversation) {
             if (!bubble || typeof bubble !== 'object') continue;
             const role = bubble.type === 1 ? 'user' : 'assistant';
-            const ts = toIsoTime(bubble.createdAt || bubble.timestamp) || compTs;
+            const ts = pickIsoTime(bubble.createdAt, bubble.timestamp) || compTs;
             pushBubbleEvent(bubble.text || '', role, ts, 'composer.conversation');
           }
         }

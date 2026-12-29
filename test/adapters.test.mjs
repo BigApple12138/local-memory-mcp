@@ -159,6 +159,11 @@ test('Cursor adapter preserves index on DB errors, tracks globalStorage WAL upda
     try {
       gDb.exec('CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value TEXT)');
       const ins = gDb.prepare('INSERT INTO cursorDiskKV (key, value) VALUES (?, ?)');
+      // Empty/missing header-only entry must fall through to prefix-scan fallback
+      ins.run('composerData:comp-uuid', JSON.stringify({
+        composerId: 'comp-uuid',
+        fullConversationHeadersOnly: [{ bubbleId: 'missing-bubble', type: 1 }],
+      }));
       // Lexicographically earlier key has a LATER timestamp; also covers ISO string fallback & invalid JSON row
       ins.run('bubbleId:comp-uuid:aaa-latest', JSON.stringify({ type: 2, text: 'third-message', createdAt: 'not-a-date', timestamp: '2025-12-21T07:33:23.000Z' }));
       ins.run('bubbleId:comp-uuid:mmm-middle', JSON.stringify({ type: 2, text: 'second-message', createdAt: 1766300002000 }));
