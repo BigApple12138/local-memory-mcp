@@ -6,8 +6,8 @@ Only the latest minor release line receives security fixes:
 
 | Version | Supported |
 | :--- | :---: |
-| `0.6.x` | Yes |
-| `< 0.6.0` | No |
+| `0.7.x` | Yes |
+| `< 0.7.0` | No |
 
 ## Security Architecture
 

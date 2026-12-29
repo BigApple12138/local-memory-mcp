@@ -11,9 +11,9 @@ import { shortTermToken, SHORT_INDEX_VERSION } from './short-index.mjs';
 
 const PKG_VERSION = (() => {
   try {
-    return JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8')).version || '0.6.0';
+    return JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8')).version || '0.7.0';
   } catch {
-    return '0.6.0';
+    return '0.7.0';
   }
 })();
 
